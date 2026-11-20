@@ -1,0 +1,31 @@
+[package]
+name = "gpui-fast"
+version = "0.1.17"
+description = "Local GPUI Fast GPUI core facade for GPUI Kit."
+license = "Apache-2.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "gpui"
+path = "lib.rs"
+doctest = false
+
+[features]
+default = ["gpui_runtime/default"]
+bench = ["gpui_runtime/bench"]
+bench-support = ["gpui_runtime/bench-support"]
+inspector = ["gpui_runtime/inspector"]
+leak-detection = ["gpui_runtime/leak-detection"]
+profiler = ["gpui_runtime/profiler"]
+screen-capture = ["gpui_runtime/screen-capture"]
+stacker = ["gpui_runtime/stacker"]
+test-support = ["gpui_runtime/test-support"]
+wayland = ["gpui_runtime/wayland"]
+windows-manifest = ["gpui_runtime/windows-manifest"]
+# This facade owns no resource; the shared native GPUI crate supplies the manifest.
+windows-manifest-provided-by-host = []
+x11 = ["gpui_runtime/x11"]
+
+[dependencies]
+gpui_runtime = { package = "gpui", path = "../../crates/gpui", default-features = false }

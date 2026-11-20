@@ -481,7 +481,8 @@ impl Scene {
     /// so `len() == 0` is not equivalent to having no visible primitives.
     /// Transparent input regions are prepared separately from this scene.
     pub fn is_empty(&self) -> bool {
-        self.shadows.is_empty()
+        self.native_glass.is_none()
+            && self.shadows.is_empty()
             && self.quads.is_empty()
             && self.paths.is_empty()
             && self.underlines.is_empty()
@@ -518,7 +519,7 @@ impl Scene {
                         "source scene closes a layer that is not open"
                     );
                 }
-                PaintOperation::Primitive(_) => {}
+                PaintOperation::Primitive(_) | PaintOperation::FastNativeGlass(_) => {}
                 PaintOperation::FastRoundedClip(clip) => {
                     crate::fast::rounded_clip::track(*clip, &mut active_clips)?
                 }
@@ -538,6 +539,9 @@ impl Scene {
         for operation in operations {
             match operation {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                PaintOperation::FastNativeGlass(paint) => {
+                    crate::fast::native_glass::begin(self, *paint)
+                }
                 PaintOperation::StartLayer(bounds) => {
                     active_layers.push(*bounds);
                     self.push_layer(*bounds);

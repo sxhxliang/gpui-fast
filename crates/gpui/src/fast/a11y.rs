@@ -613,3 +613,15 @@ impl CapturedAt {
             .to_string()
     }
 }
+
+impl Window {
+    /// Build accessibility trees in test windows without a platform adapter.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn activate_accessibility_for_test(&mut self) {
+        self.a11y
+            .active_flag
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.a11y.sync_active_flag();
+        self.refresh();
+    }
+}

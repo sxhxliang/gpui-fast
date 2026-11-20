@@ -1,0 +1,19 @@
+[package]
+name = "gpui-fast-web"
+version = "0.1.17"
+description = "Local GPUI Fast web platform facade for GPUI Kit."
+license = "Apache-2.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "gpui_web"
+path = "lib.rs"
+doctest = false
+
+[features]
+default = ["gpui_runtime/default"]
+multithreaded = ["gpui_runtime/multithreaded"]
+
+[dependencies]
+gpui_runtime = { package = "gpui_web", path = "../../crates/gpui_web", default-features = false }

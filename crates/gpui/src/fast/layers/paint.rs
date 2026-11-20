@@ -686,6 +686,9 @@ pub(crate) fn draw_into_frame<'a>(
                 scene.push_layer(bounds.intersect(&viewport));
             }
             PaintOperation::EndLayer => scene.pop_layer(),
+            PaintOperation::FastNativeGlass(paint) => {
+                crate::fast::native_glass::begin(scene, paint.translated(delta))
+            }
             PaintOperation::FastRoundedClip(clip) => {
                 crate::fast::rounded_clip::record(scene, clip.translated(delta))
             }
@@ -773,10 +776,12 @@ fn repaint(
         size: region.size,
     };
     let (content, overlay) = crate::fast::layers::overlay::lift(content);
-    let has_paths = content
-        .paint_operations
-        .iter()
-        .any(|operation| matches!(operation, PaintOperation::Primitive(Primitive::Path(_))));
+    let has_paths = content.paint_operations.iter().any(|operation| {
+        matches!(
+            operation,
+            PaintOperation::Primitive(Primitive::Path(_)) | PaintOperation::FastNativeGlass(_)
+        )
+    });
     let mut visible = painting.viewport.scale(scale_factor);
     visible.origin += to_content;
     let mut rendered_work = 0;
@@ -943,6 +948,9 @@ fn translated_scene(scene: &Scene, delta: Point<ScaledPixels>) -> Scene {
                 size: bounds.size,
             }),
             PaintOperation::EndLayer => translated.pop_layer(),
+            PaintOperation::FastNativeGlass(paint) => {
+                crate::fast::native_glass::begin(&mut translated, paint.translated(delta))
+            }
             PaintOperation::FastRoundedClip(clip) => {
                 crate::fast::rounded_clip::record(&mut translated, clip.translated(delta))
             }

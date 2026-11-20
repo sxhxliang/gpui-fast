@@ -122,7 +122,7 @@ impl InstanceBufferPool {
     }
 }
 
-enum DisplayLinkMode {
+pub(crate) enum DisplayLinkMode {
     Detached,
     Attached {
         drawable: Option<Retained<ProtocolObject<dyn CAMetalDrawable>>>,
@@ -135,7 +135,7 @@ pub struct MetalRenderer {
     is_apple_gpu: bool,
     pub(crate) is_unified_memory: bool,
     presents_with_transaction: bool,
-    display_link_mode: DisplayLinkMode,
+    pub(crate) display_link_mode: DisplayLinkMode,
     /// For headless rendering, tracks whether output should be opaque
     pub(crate) opaque: bool,
     pub(crate) command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,

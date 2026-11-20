@@ -187,6 +187,7 @@ impl Scene {
                     lines.push(format!("rounded clip {clip:?}"))
                 }
                 crate::PaintOperation::Primitive(..) => {}
+                crate::PaintOperation::FastNativeGlass(..) => lines.push("native glass".into()),
             }
         }
         lines.extend(self.shadows.iter().map(|shadow| format!("{shadow:?}")));

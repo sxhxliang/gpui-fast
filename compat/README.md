@@ -1,6 +1,22 @@
-# gpui-pre compatibility crates
+# GPUI compatibility crates
 
-[GPUI Kit](https://github.com/longbridge/gpui-kit) depends on GPUI through the
+GPUI Kit 0.10 can select the `gpui-fast` backend. The local `gpui-fast`,
+`gpui-fast-platform` and `gpui-fast-web` facades carry version `0.1.17` and
+re-export this checkout's upstream-named crates. An application enables the
+Kit feature and patches those packages:
+
+```toml
+[dependencies]
+gpui-kit = { version = "0.10.0", features = ["gpui-fast"] }
+
+[patch.crates-io]
+gpui-fast = { path = "/path/to/gpui-fast/compat/gpui-fast" }
+gpui-fast-platform = { path = "/path/to/gpui-fast/compat/gpui-fast-platform" }
+gpui-fast-web = { path = "/path/to/gpui-fast/compat/gpui-fast-web" }
+```
+
+The older snapshot facades remain useful for consumers such as updaters and
+tray integrations. [GPUI Kit](https://github.com/longbridge/gpui-kit) also depends on GPUI through the
 `gpui-pre-*` snapshots on crates.io, and Cargo's `[patch]` only replaces a
 package with one of the same name and a version that meets the requirement.
 The crates here carry exactly those names and the version GPUI Kit pins, and
@@ -17,15 +33,17 @@ gpui-pre-sum-tree = { git = "https://github.com/longbridge/gpui-fast" }
 # and gpui-pre-web / gpui-pre-reqwest-client when the graph has them
 ```
 
-Each crate exposes the same features as the gpui-pre crate it stands in for,
-forwarded to ours. Nothing else lives here: gpui-fast's own crates keep
-upstream's names and versions.
+The facades forward the backend features used by GPUI Kit and legacy
+consumers. Nothing else lives here: gpui-fast's own crates keep upstream's
+names and versions.
 
 Two things to keep in mind:
 
-- The version is the snapshot GPUI Kit pins, `=0.3.9` today. When GPUI Kit
+- The version is the snapshot GPUI Kit pins, `=0.3.12` today. When GPUI Kit
   moves to a newer `gpui-pre`, move every crate here with it; until then Cargo
   warns that the patch was not used and keeps the snapshot.
-- gpui-pre rewrites the `gpui::` paths its macros emit to `::gpui_kit::`, and
-  gpui-fast's macros do not. A crate that depends on GPUI Kit alone aliases it
-  at its root: `extern crate gpui_kit as gpui;`.
+- GPUI Fast's macros emit `gpui::` paths. A crate that depends on GPUI Kit
+  alone can alias it at its root: `extern crate gpui_kit as gpui;`. With a
+  direct GPUI dependency and `use gpui_kit::*`, explicitly import
+  `use ::gpui;` in modules that invoke action macros to disambiguate Kit's
+  `gpui` alias.
