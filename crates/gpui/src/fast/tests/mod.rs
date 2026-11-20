@@ -32,3 +32,5 @@ mod text_shaping;
 mod tracked_entities;
 mod truncation;
 mod wheel_notifies;
+
+mod native_glass;

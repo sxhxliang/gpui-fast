@@ -89,6 +89,17 @@ only hold the hooks that call into it.
    The addition is one public function returning a clone of the context in
    the slot, read from a thread-local the one hook in `WgpuRenderer::new`
    (`note_gpu_context`) fills; the slot itself stays private.
+
+   Native glass composition is also an intentional exception, imported from
+   Genius's GPUI patches. AppKit materials must sit above already painted
+   document content and below controls and deferred menus. The small public
+   seam preserves those callers: `NativeGlass`, `Scene::begin_native_glass`,
+   the scene's `native_glass` and `native_foreground` fields, and
+   `Window::paint_native_glass`. `MetalRenderer::new_foreground_layer` and
+   `draw_foreground` let the separate macOS crate share the device, atlas and
+   command queue while preserving the background display-link drawable.
+   Everything lives in `fast::native_glass`; an application that does not
+   insert a boundary keeps its ordinary drawing behavior.
 6. **New files only inside `fast/`, or in our own crates** such as
    `crates/gpui_perf` (benchmarks, examples and the frame-measuring app) and
    `compat/` (the `gpui-pre-*` stand-ins GPUI Kit applications patch in).
@@ -158,6 +169,10 @@ The check cannot see a change to what upstream's public types offer, so the
 few places where gpui-fast's differs from upstream's are listed here. Each is
 forced by what `fast/` keeps; anything not listed here is upstream's API
 unchanged, and a new entry needs as good a reason.
+
+- Native glass composition, described in rule 5, preserves Genius's existing
+  material boundaries through retained replay, rounded clips and scroll
+  content. On platforms without AppKit, `Window::paint_native_glass` is inert.
 
 - `gpui` exports `app_is_borrowed` (`#[doc(hidden)]`), for `gpui_windows`:
   synchronous OS calls that pump the message queue while the app is

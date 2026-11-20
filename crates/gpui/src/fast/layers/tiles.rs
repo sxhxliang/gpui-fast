@@ -66,6 +66,11 @@ pub(crate) fn tile_hashes(
                     });
                 }
             }
+            PaintOperation::FastNativeGlass(paint) => {
+                for hasher in hashers.values_mut() {
+                    paint.hash(hasher);
+                }
+            }
             PaintOperation::FastRoundedClip(clip) => {
                 for (coord, hasher) in &mut hashers {
                     let delta = point(
@@ -114,6 +119,7 @@ pub(crate) fn part_tile_hashes(
             }
             PaintOperation::StartLayer(_) => hasher.write_u8(1),
             PaintOperation::EndLayer => hasher.write_u8(2),
+            PaintOperation::FastNativeGlass(paint) => paint.hash(&mut hasher),
             PaintOperation::FastRoundedClip(clip) => clip.hash(&mut hasher),
         }
     }

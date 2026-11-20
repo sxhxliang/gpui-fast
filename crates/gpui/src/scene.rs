@@ -41,7 +41,7 @@ impl From<bool> for PaddedBool32 {
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     pub(crate) primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<DrawOrder>,
+    pub(crate) layer_stack: Vec<DrawOrder>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,
@@ -53,11 +53,14 @@ pub struct Scene {
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
     pub layers: crate::fast::layers::scene::SceneLayers,
+    pub native_glass: Option<crate::fast::native_glass::NativeGlass>,
+    pub native_foreground: Option<Box<Scene>>,
 }
 
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
+        crate::fast::native_glass::clear(self);
         crate::fast::rounded_clip::clear(self);
         self.paint_operations.clear();
         self.primitive_bounds.clear();
@@ -78,6 +81,9 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
+        if crate::fast::native_glass::push_layer(self, bounds) {
+            return;
+        }
         let order = self.primitive_bounds.insert(bounds);
         self.layer_stack.push(order);
         self.paint_operations
@@ -85,12 +91,15 @@ impl Scene {
     }
 
     pub fn pop_layer(&mut self) {
-        self.layer_stack.pop();
+        crate::fast::native_glass::pop_layer(self);
         self.paint_operations.push(PaintOperation::EndLayer);
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
+        if crate::fast::native_glass::insert_primitive(self, &primitive) {
+            return;
+        }
         let clipped_bounds = primitive
             .bounds()
             .intersect(&primitive.content_mask().bounds);
@@ -150,6 +159,9 @@ impl Scene {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::FastNativeGlass(fast_glass) => {
+                    crate::fast::native_glass::begin(self, *fast_glass)
+                }
                 PaintOperation::FastRoundedClip(fast_clip) => {
                     crate::fast::rounded_clip::record(self, *fast_clip)
                 }
@@ -158,6 +170,7 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
+        crate::fast::native_glass::finish_foreground(self);
         crate::fast::scene::sort_in_drawing_order(self);
     }
 
@@ -211,6 +224,7 @@ pub(crate) enum PrimitiveKind {
 }
 
 pub(crate) enum PaintOperation {
+    FastNativeGlass(crate::fast::native_glass::GlassPaint),
     Primitive(Primitive),
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
