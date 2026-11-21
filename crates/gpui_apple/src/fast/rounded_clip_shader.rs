@@ -79,6 +79,7 @@ float4 fast_rounded_clip_color(float4 color, float2 position, constant FastRound
     source
 }
 
+#[cfg(not(feature = "runtime_shaders"))]
 pub fn stage(input: impl AsRef<std::path::Path>, output: impl AsRef<std::path::Path>) {
     std::fs::write(output, source(&std::fs::read_to_string(input).unwrap())).unwrap();
 }
