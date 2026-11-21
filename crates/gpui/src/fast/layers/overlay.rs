@@ -75,11 +75,11 @@ pub(crate) fn split(
     }
     // A lifted primitive cannot carry scope markers. Keep scoped paths in
     // their recorded scene and use the retained paint replay path instead.
-    if operations.iter().any(|operation| {
-        matches!(
-            operation,
-            PaintOperation::FastRoundedClip(_) | PaintOperation::FastNativeGlass(_)
-        )
+    if operations.iter().any(|operation| match operation {
+        PaintOperation::FastRoundedClip(_) => true,
+        #[cfg(feature = "native-glass")]
+        PaintOperation::FastNativeGlass(_) => true,
+        _ => false,
     }) {
         return None;
     }
@@ -121,6 +121,7 @@ pub(crate) fn split(
             PaintOperation::StartLayer(bounds) => PaintOperation::StartLayer(*bounds),
             PaintOperation::EndLayer => PaintOperation::EndLayer,
             PaintOperation::FastRoundedClip(clip) => PaintOperation::FastRoundedClip(*clip),
+            #[cfg(feature = "native-glass")]
             PaintOperation::FastNativeGlass(paint) => PaintOperation::FastNativeGlass(*paint),
         })
         .collect();
@@ -139,6 +140,7 @@ pub(crate) fn lift(content: Scene) -> (Scene, Rc<[Primitive]>) {
             PaintOperation::Primitive(primitive) => rest.insert_primitive(primitive),
             PaintOperation::StartLayer(bounds) => rest.push_layer(bounds),
             PaintOperation::EndLayer => rest.pop_layer(),
+            #[cfg(feature = "native-glass")]
             PaintOperation::FastNativeGlass(paint) => {
                 crate::fast::native_glass::begin(&mut rest, paint)
             }

@@ -90,7 +90,11 @@ only hold the hooks that call into it.
    the slot, read from a thread-local the one hook in `WgpuRenderer::new`
    (`note_gpu_context`) fills; the slot itself stays private.
 
-   Native glass composition extends GPUI's public API with `NativeGlass`,
+   Native glass composition is available through the opt-in `native-glass`
+   Cargo feature. `gpui_platform/native-glass` enables the GPUI core and
+   macOS backend features; `gpui_macos/native-glass` provides the same
+   support when using the backend directly. With the feature enabled,
+   GPUI's public API includes `NativeGlass`,
    `Scene::begin_native_glass`, `Scene::native_glass`,
    `Scene::native_foreground`, and `Window::paint_native_glass`. Each paint
    boundary splits a scene into background and foreground scenes.
@@ -172,7 +176,8 @@ unchanged, and a new entry needs as good a reason.
 - Native glass composition, described in rule 5, records material boundaries
   in `Scene` and preserves them through retained replay, rounded clipping
   and scroll-layer placement. `Window::paint_native_glass` is inert on
-  non-macOS platforms.
+  non-macOS platforms. The `native-glass` feature is disabled by default;
+  without it, the glass API, scene state and macOS overlays are not compiled.
 
 - `gpui` exports `app_is_borrowed` (`#[doc(hidden)]`), for `gpui_windows`:
   synchronous OS calls that pump the message queue while the app is

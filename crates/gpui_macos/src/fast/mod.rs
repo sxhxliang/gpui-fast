@@ -10,4 +10,5 @@
 pub(crate) mod composition;
 pub(crate) mod display_link_lifecycle;
 pub(crate) mod menu;
+#[cfg(feature = "native-glass")]
 pub(crate) mod native_glass;

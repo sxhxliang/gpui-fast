@@ -53,13 +53,16 @@ pub struct Scene {
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
     pub layers: crate::fast::layers::scene::SceneLayers,
+    #[cfg(feature = "native-glass")]
     pub native_glass: Option<crate::fast::native_glass::NativeGlass>,
+    #[cfg(feature = "native-glass")]
     pub native_foreground: Option<Box<Scene>>,
 }
 
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
+        #[cfg(feature = "native-glass")]
         crate::fast::native_glass::clear(self);
         crate::fast::rounded_clip::clear(self);
         self.paint_operations.clear();
@@ -81,6 +84,7 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
+        #[cfg(feature = "native-glass")]
         if crate::fast::native_glass::push_layer(self, bounds) {
             return;
         }
@@ -91,12 +95,16 @@ impl Scene {
     }
 
     pub fn pop_layer(&mut self) {
+        #[cfg(feature = "native-glass")]
         crate::fast::native_glass::pop_layer(self);
+        #[cfg(not(feature = "native-glass"))]
+        self.layer_stack.pop();
         self.paint_operations.push(PaintOperation::EndLayer);
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
+        #[cfg(feature = "native-glass")]
         if crate::fast::native_glass::insert_primitive(self, &primitive) {
             return;
         }
@@ -159,6 +167,7 @@ impl Scene {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
+                #[cfg(feature = "native-glass")]
                 PaintOperation::FastNativeGlass(fast_glass) => {
                     crate::fast::native_glass::begin(self, *fast_glass)
                 }
@@ -170,6 +179,7 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
+        #[cfg(feature = "native-glass")]
         crate::fast::native_glass::finish_foreground(self);
         crate::fast::scene::sort_in_drawing_order(self);
     }
@@ -224,6 +234,7 @@ pub(crate) enum PrimitiveKind {
 }
 
 pub(crate) enum PaintOperation {
+    #[cfg(feature = "native-glass")]
     FastNativeGlass(crate::fast::native_glass::GlassPaint),
     Primitive(Primitive),
     StartLayer(Bounds<ScaledPixels>),

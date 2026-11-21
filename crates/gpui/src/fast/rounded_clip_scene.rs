@@ -54,6 +54,7 @@ pub(crate) fn compile(scene: &mut Scene) {
             PaintOperation::FastRoundedClip(ClipOperation::End) => {
                 close_group(&mut stack, &mut shapes, &mut redundant);
             }
+            #[cfg(feature = "native-glass")]
             PaintOperation::FastNativeGlass(_) => break,
             PaintOperation::Primitive(primitive) => stack
                 .last_mut()
@@ -65,6 +66,7 @@ pub(crate) fn compile(scene: &mut Scene) {
     }
     // A native boundary ends this drawable surface. The foreground inherits
     // its open clips; close the background's scopes before compiling it.
+    #[cfg(feature = "native-glass")]
     if scene.native_glass.is_some() {
         while !shapes.is_empty() {
             close_group(&mut stack, &mut shapes, &mut redundant);
@@ -79,8 +81,11 @@ pub(crate) fn compile(scene: &mut Scene) {
     compiled.fast_rounded_clip = mem::take(&mut scene.fast_rounded_clip);
     compiled.fast_rounded_clip.compiled = true;
     compiled.sort_scratch = mem::take(&mut scene.sort_scratch);
-    compiled.native_glass = scene.native_glass.take();
-    compiled.native_foreground = scene.native_foreground.take();
+    #[cfg(feature = "native-glass")]
+    {
+        compiled.native_glass = scene.native_glass.take();
+        compiled.native_foreground = scene.native_foreground.take();
+    }
     *scene = compiled;
 }
 
