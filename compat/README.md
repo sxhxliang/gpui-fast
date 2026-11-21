@@ -15,6 +15,15 @@ gpui-fast-platform = { path = "/path/to/gpui-fast/compat/gpui-fast-platform" }
 gpui-fast-web = { path = "/path/to/gpui-fast/compat/gpui-fast-web" }
 ```
 
+`native-glass` is disabled by default. Enable it on the platform facade to
+turn on GPUI's native glass composition, including the core API and macOS
+Metal renderer support:
+
+```toml
+[dependencies]
+gpui-fast-platform = { version = "0.1.17", features = ["native-glass"] }
+```
+
 The older snapshot facades remain useful for consumers such as updaters and
 tray integrations. [GPUI Kit](https://github.com/longbridge/gpui-kit) also depends on GPUI through the
 `gpui-pre-*` snapshots on crates.io, and Cargo's `[patch]` only replaces a

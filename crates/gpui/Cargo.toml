@@ -38,6 +38,7 @@ inspector = ["gpui_macros/inspector"]
 # by setting `GPUI_LEAK_DETECTION` when building; see `build.rs`.
 leak-detection = []
 font-kit = []
+native-glass = []
 wayland = []
 x11 = [
     "scap?/x11",

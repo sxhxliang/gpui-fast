@@ -171,6 +171,7 @@ pub(crate) fn clear(scene: &mut Scene) {
     scene.fast_rounded_clip.compiled = false;
 }
 
+#[cfg(feature = "native-glass")]
 pub(crate) fn inherit_native_glass_clips(scene: &Scene, foreground: &mut Scene) {
     for index in &scene.fast_rounded_clip.active {
         record(
@@ -221,6 +222,7 @@ pub(crate) fn record(scene: &mut Scene, operation: ClipOperation) {
     scene
         .paint_operations
         .push(crate::scene::PaintOperation::FastRoundedClip(operation));
+    #[cfg(feature = "native-glass")]
     if let Some(foreground) = scene.native_foreground.as_mut() {
         record(foreground, operation);
     }

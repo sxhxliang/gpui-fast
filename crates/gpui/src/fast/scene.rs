@@ -187,6 +187,7 @@ impl Scene {
                     lines.push(format!("rounded clip {clip:?}"))
                 }
                 crate::PaintOperation::Primitive(..) => {}
+                #[cfg(feature = "native-glass")]
                 crate::PaintOperation::FastNativeGlass(..) => lines.push("native glass".into()),
             }
         }

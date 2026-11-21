@@ -686,6 +686,7 @@ pub(crate) fn draw_into_frame<'a>(
                 scene.push_layer(bounds.intersect(&viewport));
             }
             PaintOperation::EndLayer => scene.pop_layer(),
+            #[cfg(feature = "native-glass")]
             PaintOperation::FastNativeGlass(paint) => {
                 crate::fast::native_glass::begin(scene, paint.translated(delta))
             }
@@ -776,12 +777,15 @@ fn repaint(
         size: region.size,
     };
     let (content, overlay) = crate::fast::layers::overlay::lift(content);
-    let has_paths = content.paint_operations.iter().any(|operation| {
-        matches!(
-            operation,
-            PaintOperation::Primitive(Primitive::Path(_)) | PaintOperation::FastNativeGlass(_)
-        )
-    });
+    let has_paths = content
+        .paint_operations
+        .iter()
+        .any(|operation| match operation {
+            PaintOperation::Primitive(Primitive::Path(_)) => true,
+            #[cfg(feature = "native-glass")]
+            PaintOperation::FastNativeGlass(_) => true,
+            _ => false,
+        });
     let mut visible = painting.viewport.scale(scale_factor);
     visible.origin += to_content;
     let mut rendered_work = 0;
@@ -948,6 +952,7 @@ fn translated_scene(scene: &Scene, delta: Point<ScaledPixels>) -> Scene {
                 size: bounds.size,
             }),
             PaintOperation::EndLayer => translated.pop_layer(),
+            #[cfg(feature = "native-glass")]
             PaintOperation::FastNativeGlass(paint) => {
                 crate::fast::native_glass::begin(&mut translated, paint.translated(delta))
             }

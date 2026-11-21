@@ -125,6 +125,7 @@ impl LayerFrame {
                     scene.push_layer(translate_bounds(*layer_bounds, delta))
                 }
                 PaintOperation::EndLayer => scene.pop_layer(),
+                #[cfg(feature = "native-glass")]
                 PaintOperation::FastNativeGlass(_) => {
                     unreachable!("native glass content is replayed directly into the window")
                 }

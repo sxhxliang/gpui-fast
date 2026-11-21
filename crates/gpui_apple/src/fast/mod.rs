@@ -15,6 +15,7 @@ pub(crate) mod dynamic_textures;
 #[cfg(feature = "font-kit")]
 pub(crate) mod font_fallbacks;
 pub(crate) mod layers;
+#[cfg(feature = "native-glass")]
 pub(crate) mod native_glass;
 pub(crate) mod paths;
 pub(crate) mod rounded_clip;

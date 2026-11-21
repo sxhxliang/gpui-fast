@@ -34,6 +34,7 @@ pub(crate) mod layout_key;
 mod line_break;
 pub(crate) mod list_measure;
 pub(crate) mod misc;
+#[cfg(feature = "native-glass")]
 pub(crate) mod native_glass;
 pub(crate) mod number_shaping;
 pub(crate) mod observers;

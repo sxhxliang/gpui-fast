@@ -90,16 +90,19 @@ only hold the hooks that call into it.
    the slot, read from a thread-local the one hook in `WgpuRenderer::new`
    (`note_gpu_context`) fills; the slot itself stays private.
 
-   Native glass composition is also an intentional exception, imported from
-   Genius's GPUI patches. AppKit materials must sit above already painted
-   document content and below controls and deferred menus. The small public
-   seam preserves those callers: `NativeGlass`, `Scene::begin_native_glass`,
-   the scene's `native_glass` and `native_foreground` fields, and
-   `Window::paint_native_glass`. `MetalRenderer::new_foreground_layer` and
-   `draw_foreground` let the separate macOS crate share the device, atlas and
-   command queue while preserving the background display-link drawable.
-   Everything lives in `fast::native_glass`; an application that does not
-   insert a boundary keeps its ordinary drawing behavior.
+   Native glass composition is available through the opt-in `native-glass`
+   Cargo feature. `gpui_platform/native-glass` enables the GPUI core and
+   macOS backend features; `gpui_macos/native-glass` provides the same
+   support when using the backend directly. With the feature enabled,
+   GPUI's public API includes `NativeGlass`,
+   `Scene::begin_native_glass`, `Scene::native_glass`,
+   `Scene::native_foreground`, and `Window::paint_native_glass`. Each paint
+   boundary splits a scene into background and foreground scenes.
+   `gpui_macos` composites a native material between their Metal surfaces.
+   `MetalRenderer::new_foreground_layer` and `draw_foreground` reuse the
+   renderer's device, atlas and command queue while preserving the
+   background display-link drawable. The implementation lives in
+   `fast::native_glass` in `gpui`, `gpui_apple` and `gpui_macos`.
 6. **New files only inside `fast/`, or in our own crates** such as
    `crates/gpui_perf` (benchmarks, examples and the frame-measuring app) and
    `compat/` (the `gpui-pre-*` stand-ins GPUI Kit applications patch in).
@@ -170,12 +173,15 @@ few places where gpui-fast's differs from upstream's are listed here. Each is
 forced by what `fast/` keeps; anything not listed here is upstream's API
 unchanged, and a new entry needs as good a reason.
 
-- Native glass composition, described in rule 5, preserves Genius's existing
-  material boundaries through retained replay, rounded clips and scroll
-  content. On platforms without AppKit, `Window::paint_native_glass` is inert.
-  `Window::activate_accessibility_for_test` is available only with
-  `test-support` (or in tests), letting headless windows build the same tree
-  without a platform accessibility adapter.
+- Native glass composition, described in rule 5, records material boundaries
+  in `Scene` and preserves them through retained replay, rounded clipping
+  and scroll-layer placement. `Window::paint_native_glass` is inert on
+  non-macOS platforms. The `native-glass` feature is disabled by default;
+  without it, the glass API, scene state and macOS overlays are not compiled.
+
+- `Window::activate_accessibility_for_test` is available only with
+  `test-support` (or in tests), allowing headless windows to activate the
+  accessibility tree without a platform accessibility adapter.
 
 - `gpui` exports `app_is_borrowed` (`#[doc(hidden)]`), for `gpui_windows`:
   synchronous OS calls that pump the message queue while the app is

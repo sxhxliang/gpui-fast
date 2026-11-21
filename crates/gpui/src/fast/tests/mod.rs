@@ -33,4 +33,5 @@ mod tracked_entities;
 mod truncation;
 mod wheel_notifies;
 
+#[cfg(feature = "native-glass")]
 mod native_glass;
