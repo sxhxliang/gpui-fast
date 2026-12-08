@@ -7,8 +7,12 @@
 //! call to it. The logic itself — data structures, algorithms, bookkeeping,
 //! tests — is written here, one file per topic.
 
+pub(crate) mod anchored_popup;
 pub(crate) mod composition;
-pub(crate) mod display_link_lifecycle;
+pub(crate) mod marked_text;
 pub(crate) mod menu;
+pub(crate) mod missed_present;
 #[cfg(feature = "native-glass")]
 pub(crate) mod native_glass;
+pub(crate) mod popup_host;
+pub(crate) mod restart;

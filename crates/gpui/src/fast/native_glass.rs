@@ -76,6 +76,7 @@ pub(crate) fn begin(scene: &mut Scene, paint: GlassPaint) {
         for bounds in layers {
             foreground.push_layer(bounds);
         }
+        close_background_layers(scene);
         crate::fast::rounded_clip::inherit_native_glass_clips(scene, &mut foreground);
         scene.native_glass = Some(paint.glass);
         scene.native_foreground = Some(Box::new(foreground));
@@ -116,12 +117,21 @@ pub(crate) fn push_layer(scene: &mut Scene, bounds: Bounds<ScaledPixels>) -> boo
     true
 }
 
-pub(crate) fn pop_layer(scene: &mut Scene) {
-    if let Some(foreground) = scene.native_foreground.as_mut() {
-        foreground.pop_layer();
-    } else {
-        scene.layer_stack.pop();
+pub(crate) fn close_background_layers(scene: &mut Scene) {
+    let operations = scene.paint_operations.len();
+    while !scene.layer_stack.is_empty() {
+        scene.pop_layer();
     }
+    scene.paint_operations.truncate(operations);
+}
+
+pub(crate) fn pop_layer(scene: &mut Scene) -> bool {
+    let Some(foreground) = scene.native_foreground.as_mut() else {
+        return false;
+    };
+    foreground.pop_layer();
+    scene.paint_operations.push(PaintOperation::EndLayer);
+    true
 }
 
 pub(crate) fn insert_primitive(scene: &mut Scene, primitive: &Primitive) -> bool {

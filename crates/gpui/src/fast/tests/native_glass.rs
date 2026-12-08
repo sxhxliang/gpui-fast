@@ -25,11 +25,13 @@ fn rounded_clips_survive_a_native_glass_boundary_and_cached_replay() {
         dark: false,
     };
     let mut scene = Scene::default();
+    scene.push_layer(scaled);
     record(&mut scene, ClipOperation::Begin(shape));
     scene.insert_primitive(quad);
     scene.begin_native_glass(glass);
     scene.insert_primitive(quad);
     record(&mut scene, ClipOperation::End);
+    scene.pop_layer();
     scene.finish();
 
     let assert_surfaces = |scene: &Scene| {
@@ -81,6 +83,7 @@ fn native_glass_splits_document_and_controls_and_survives_cached_replay() {
     assert_eq!(scene.native_glass, Some(glass));
 
     let mut cached = Scene::default();
+    cached.push_layer(scaled);
     cached.insert_primitive(quad);
     cached.replay(cached_start..scene.len(), &scene);
     cached.finish();
