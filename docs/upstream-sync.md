@@ -89,6 +89,28 @@ only hold the hooks that call into it.
    The addition is one public function returning a clone of the context in
    the slot, read from a thread-local the one hook in `WgpuRenderer::new`
    (`note_gpu_context`) fills; the slot itself stays private.
+   A fourth exception is `Window::surface_clip` (in `fast::layers::paint`):
+   while a scroll layer's content is painted, the content mask also covers
+   the overscan around the viewport, which only gpui-fast paints. An element
+   placing a native or external GPU surface, such as gpui-webview's, clips it
+   to what shows instead, or the surface shows outside its scroll container
+   for that frame (longbridge/gpui-kit#4057). The addition is one method: the
+   content mask within the viewport of the layer being painted, as hitboxes
+   are clipped (`fast::layers::input::hitbox_mask`), and the content mask
+   outside one. Only elements that call it are clipped.
+   A fifth exception is `ShapedLine::paint_transformed` (in
+   `fast::glyph_transform`): text set on a line and turned, such as a chart's
+   date labels standing on end under its axis. Upstream paints every glyph
+   untransformed, and an element cannot reach the sprites it paints, so
+   turned text cannot be drawn at all; the renderers already apply a sprite's
+   transformation, clipping included, as they do for an SVG's. The method has
+   the shape proposed upstream in zed-industries/zed#59413, which was closed
+   unmerged; drop ours if upstream ever adds it. It paints the line inside the
+   crate-private `Window::with_glyph_transformation`, so its glyphs are
+   rendered without subpixel antialiasing and are not culled by their place on
+   the line. Unlike zed#59413, emoji are painted untransformed: that needs a
+   transformation on every polychrome sprite (images too) and changes to the
+   polychrome shaders, which differ from upstream's here.
 
    Native glass composition is available through the opt-in `native-glass`
    Cargo feature. `gpui_platform/native-glass` enables the GPUI core and
@@ -213,7 +235,7 @@ unchanged, and a new entry needs as good a reason.
 - `crates/gpui/Cargo.toml` names this repository and sets `publish = false`.
 - Window composition, the API of
   [zed#62379](https://github.com/zed-industries/zed/pull/62379), which
-  upstream has not merged yet: native views drawn between a window's GPUI
+  upstream closed without merging: native views drawn between a window's GPUI
   content and its overlays. `gpui` exports `WindowComposition`,
   `WindowCompositionSurface`, `CompositionSurfaceId`,
   `CompositionSurfaceKind`, `PlatformSurfaceAttachment`,
@@ -227,8 +249,13 @@ unchanged, and a new entry needs as good a reason.
   `with_composition_surface`; `gpui_apple` exports `new_overlay_renderer`
 for `gpui_macos`, `WgpuRenderer` gains `new_sharing_atlas` and
 `replace_surface_sharing_context` for `gpui_linux`, and `Background` gains
-`is_opaque` so `gpui_linux` cuts only opaque content out of native surfaces. It all lives in `fast::composition`, so when
-  upstream merges its version, the sync replaces ours with it. Two things
+`is_opaque` so `gpui_linux` cuts only opaque content out of native surfaces. It all lives in `fast::composition`.
+  Upstream instead merged a different, macOS-only API,
+  [zed#67311](https://github.com/zed-industries/zed/pull/67311) `NativeView`
+  (primitives composited into the scene by the Metal renderer). The two
+  coexist: syncs keep upstream's `NativeView` as it is and keep
+  `fast::composition`, which covers macOS, Windows, X11 and Wayland and which
+  gpui-kit's webview and NSH depend on. Neither replaces the other. Two things
   behave differently from the pull request: a retained view drawn again from
   last frame keeps the surface switches it made, and `with_composition_surface`
   inside a scroll layer paints where the layer does. A window that composes
@@ -289,14 +316,68 @@ No application-specific timeline policy belongs here.
   are unchanged; CPU updates refuse GPU-written metadata. A native Metal
   producer interface is outside this extension.
 
-- `scheduler`'s `Clock::utc_now` and `TestClock::set_utc_now` use
-  `SystemTime` (exported next to `Instant`, both from `web_time`) instead of
-  `chrono::DateTime<Utc>`, which leaves `chrono` (RUSTSEC-2026-0543,
-  unmaintained) out of every GPUI application's dependencies. It lives in
-  `scheduler`'s `fast::clock` and `gpui`'s `fast::clock`. Upstream makes the
-  same change in [zed#67089](https://github.com/zed-industries/zed/pull/67089);
-  the sync that brings it keeps upstream's lines in `clock.rs` and
-  `platform_scheduler.rs` and deletes both `fast/clock.rs` files.
+- Deferred layers beyond their window: `Deferred` gains `beyond_window`,
+  which lets a layer (a menu, a tooltip, a popover) extend past the
+  window's edges where the platform can show content there, and `Window`
+  gains `beyond_window_area`, which, while such a layer is prepainted or
+  painted, returns the area it may be placed in, in window coordinates:
+  the visible part of the screen containing the point the layer's
+  `anchored` element is attached at, or, without one, the point the layer
+  sits at, and of the window's screen when no screen contains that point
+  (`None` elsewhere, and where the platform cannot show content outside a
+  window). `anchored` reads it to fit itself to that area instead of the
+  window (one line in `Anchored::prepaint`), and a positioning element of
+  an application's own reads it the same way; `Deferred::prepaint` hands
+  `fast::beyond_window::opt_in` where the layer sits (one line). The layer
+  stays in the window's element tree, and its layout, hit testing, focus,
+  actions and accessibility stay the window's; it paints into a band of the
+  window's scene, which is handed to the platform to draw above the
+  window. A `deferred(..).beyond_window()`
+  inside such a layer is shown above it on a surface of its own; a plain
+  `deferred` inside it stays in it. For the platform side, `gpui` exports
+  `PlatformPopupHost` (whose `popup_room` takes the point a popup is
+  attached at) and `PopupFrame` (both `#[doc(hidden)]`;
+  `PopupFrame::outside_press` is the input a platform hands the window for
+  a press it cannot see, which only the popups' listeners receive), and
+  `PlatformWindow` gains `popup_host`, which returns `None` by default. On
+  a platform without a host, `beyond_window` changes nothing. Where the
+  platform places popups itself and the application knows nothing of the
+  screen (Wayland; `PlatformPopupHost::places_popups` and
+  `take_popup_placement`, both `#[doc(hidden)]` with defaults),
+  `beyond_window_area` is `None`, so a positioning element of the
+  application's own fits to the window and its popup is shown exactly where
+  it is; `anchored` alone lays out as if unconstrained and describes how it
+  is attached (`PopupFrame::anchored`, a `#[doc(hidden)]`
+  `AnchoredPlacement`, exported next to `PopupFrame`), and moves to where
+  the platform put it; what it describes is where its content is laid out
+  (a child may sit away from its origin by insets of its own), so `placed`
+  takes the children's bounds along. For that, `Anchored`'s placement
+  fields and its `Placement` enum are `pub(crate)`, and
+  `Anchored::prepaint` calls `fast::beyond_window::fit_anchored` and
+  `placed` (one line each).
+  `Window::simulate_popup_room` (test-support only) gives the test
+  platform's window a host. It all lives in `fast::beyond_window`;
+  `gpui_macos`'s host, in `fast::popup_host`, shows each popup on a child
+  panel of the window that lets the pointer through outside the popup's
+  hitboxes. `gpui_windows`'s, in `fast::popup_host` too, shows it on a
+  window the GPUI window owns, which never activates, is drawn through
+  DirectComposition with the window's renderer and is never hit, and takes
+  its input on a second window over it whose window region is the popup's
+  hitboxes; `PlatformWindow::popup_host`,
+  three one-line calls in `events.rs` (the window's move, activation and
+  pointer leaving) and one in `fast::teardown` connect it.
+  `gpui_linux`'s X11 host, in `fast::popup_host::x11`, shows it on an
+  override-redirect window with the window's ARGB visual, made like window
+  composition's overlay window, whose input shape is the popup's hitboxes;
+  without a compositing manager there is no room and popups stay in the
+  window. `X11Window::popup_host` and two one-line calls in
+  `X11WindowStatePtr` (`set_bounds`, `set_active`) connect it.
+  Its Wayland host, in `fast::popup_host::wayland`, shows each popup as an
+  `xdg_popup` without a grab, positioned from `PopupFrame::anchored` (flip,
+  slide, resize) or exactly where it is, drawn once configured; the window
+  losing the keyboard, or the compositor dismissing a popup, is the press
+  the popups could not see. `WaylandWindow::popup_host`, one line in
+  `set_focused` and `request_redraw` made `pub(crate)` connect it.
 
 When the check fails, move the change into a `fast/` module and leave a hook
 behind that names it; use `git diff <import_commit> -- <file>` to see what
