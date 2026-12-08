@@ -28,7 +28,6 @@ use windows::{
     core::*,
 };
 
-use crate::direct_manipulation::DirectManipulationHandler;
 use crate::*;
 use gpui::*;
 
@@ -63,7 +62,7 @@ pub struct WindowsWindowState {
     pub last_reported_capslock: Cell<Option<Capslock>>,
     pub hovered: Cell<bool>,
     pub last_visibility: Cell<Option<WindowVisibility>>,
-    pub direct_manipulation: DirectManipulationHandler,
+    pub direct_manipulation: crate::fast::windows_compat::OptionalDirectManipulation,
 
     pub renderer: RefCell<DirectXRenderer>,
     /// Set when the next `draw_window` call must be treated as a forced
@@ -158,9 +157,12 @@ impl WindowsWindowState {
         let initial_placement = None;
 
         let fast_frame_request = crate::fast::frame_schedule::new_request(&draw_coordinator);
-        let direct_manipulation =
-            DirectManipulationHandler::new(hwnd, scale_factor, Arc::clone(&fast_frame_request))
-                .context("initializing Direct Manipulation")?;
+        let direct_manipulation = crate::fast::windows_compat::OptionalDirectManipulation::new(
+            hwnd,
+            scale_factor,
+            Arc::clone(&fast_frame_request),
+        )
+        .context("initializing Direct Manipulation")?;
 
         Ok(Self {
             origin: Cell::new(origin),
@@ -516,6 +518,9 @@ impl WindowsWindow {
 
             (dwexstyle, dwstyle)
         };
+        let (fast_exstyle, dwstyle) =
+            crate::fast::window_frame::styles(dwexstyle, dwstyle, hide_title_bar);
+        dwexstyle = fast_exstyle;
         if !disable_direct_composition {
             dwexstyle |= WS_EX_NOREDIRECTIONBITMAP;
         }
@@ -576,6 +581,7 @@ impl WindowsWindow {
         let hwnd = creation_result?;
         let this = this.unwrap();
 
+        crate::fast::window_frame::configure(hwnd, hide_title_bar);
         register_drag_drop(&this)?;
         set_non_rude_hwnd(hwnd, true);
         configure_dwm_dark_mode(hwnd, appearance);

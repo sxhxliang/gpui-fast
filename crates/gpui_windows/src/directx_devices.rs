@@ -13,10 +13,7 @@ use windows::Win32::{
             D3D11_FEATURE_D3D10_X_HARDWARE_OPTIONS, D3D11_FEATURE_DATA_D3D10_X_HARDWARE_OPTIONS,
             D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext,
         },
-        Dxgi::{
-            CreateDXGIFactory2, DXGI_CREATE_FACTORY_DEBUG, DXGI_CREATE_FACTORY_FLAGS,
-            IDXGIAdapter1, IDXGIFactory6,
-        },
+        Dxgi::{DXGI_CREATE_FACTORY_DEBUG, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter1},
     },
 };
 use windows::core::Interface;
@@ -38,18 +35,19 @@ pub(crate) fn try_to_recover_from_device_lost<T>(mut f: impl FnMut() -> Result<T
 #[derive(Clone)]
 pub(crate) struct DirectXDevices {
     pub(crate) adapter: IDXGIAdapter1,
-    pub(crate) dxgi_factory: IDXGIFactory6,
+    pub(crate) dxgi_factory: crate::fast::windows_compat::DxgiFactory,
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
 }
 
 impl DirectXDevices {
     pub(crate) fn new() -> Result<Self> {
-        let debug_layer_available = check_debug_layer_available();
+        let debug_layer_available = crate::fast::windows_compat::check_debug_layer_available();
         let dxgi_factory =
             get_dxgi_factory(debug_layer_available).context("Creating DXGI factory")?;
         let (adapter, device, device_context, feature_level) =
-            get_adapter(&dxgi_factory, debug_layer_available).context("Getting DXGI adapter")?;
+            crate::fast::windows_compat::get_graphics_adapter(&dxgi_factory, debug_layer_available)
+                .context("Getting DXGI adapter")?;
         match feature_level {
             D3D_FEATURE_LEVEL_11_1 => {
                 log::info!("Created device with Direct3D 11.1 feature level.")
@@ -73,23 +71,9 @@ impl DirectXDevices {
 }
 
 #[inline]
-fn check_debug_layer_available() -> bool {
-    #[cfg(debug_assertions)]
-    {
-        use windows::Win32::Graphics::Dxgi::{DXGIGetDebugInterface1, IDXGIInfoQueue};
-
-        unsafe { DXGIGetDebugInterface1::<IDXGIInfoQueue>(0) }
-            .log_err()
-            .is_some()
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        false
-    }
-}
-
-#[inline]
-fn get_dxgi_factory(debug_layer_available: bool) -> Result<IDXGIFactory6> {
+fn get_dxgi_factory(
+    debug_layer_available: bool,
+) -> Result<crate::fast::windows_compat::DxgiFactory> {
     let factory_flag = if debug_layer_available {
         DXGI_CREATE_FACTORY_DEBUG
     } else {
@@ -99,12 +83,12 @@ fn get_dxgi_factory(debug_layer_available: bool) -> Result<IDXGIFactory6> {
         );
         DXGI_CREATE_FACTORY_FLAGS::default()
     };
-    unsafe { Ok(CreateDXGIFactory2(factory_flag)?) }
+    crate::fast::windows_compat::create_dxgi_factory(factory_flag)
 }
 
 #[inline]
-fn get_adapter(
-    dxgi_factory: &IDXGIFactory6,
+pub(crate) fn get_adapter(
+    dxgi_factory: &crate::fast::windows_compat::DxgiFactory,
     debug_layer_available: bool,
 ) -> Result<(
     IDXGIAdapter1,

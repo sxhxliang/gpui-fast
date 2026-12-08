@@ -104,6 +104,9 @@ impl WindowsWindowInner {
             WM_EXITSIZEMOVE | WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
             WM_TIMER => self.handle_timer_msg(handle, wparam),
             WM_NCCALCSIZE => self.handle_calc_client_size(handle, wparam, lparam),
+            WM_NCPAINT | WM_NCACTIVATE => {
+                crate::fast::window_frame::paint_message(handle, msg, wparam, self.hide_title_bar)
+            }
             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change_msg(handle),
             WM_NCHITTEST => self.handle_hit_test_msg(handle, lparam),
@@ -775,6 +778,9 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        if let Some(result) = crate::fast::window_frame::client_size(self, wparam, lparam) {
+            return Some(result);
+        }
         if !self.hide_title_bar || self.state.is_fullscreen() || wparam.0 == 0 {
             return None;
         }
@@ -1012,6 +1018,15 @@ impl WindowsWindowInner {
         };
 
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
+        if crate::fast::window_frame::uses_client_frame(self.hide_title_bar) {
+            return crate::fast::window_frame::resize_hit_test(
+                handle,
+                cursor_point,
+                (frame_x, frame_y),
+                self,
+            )
+            .or(drag_area);
+        }
         if self.is_resizable
             && !self.state.is_maximized()
             && 0 <= cursor_point.y

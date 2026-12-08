@@ -12,7 +12,6 @@ use windows::{
             Direct3D::*,
             Direct3D11::*,
             DirectComposition::*,
-            DirectWrite::*,
             Dxgi::{Common::*, *},
         },
     },
@@ -64,7 +63,7 @@ pub(crate) struct DirectXRenderer {
 #[derive(Clone)]
 pub(crate) struct DirectXRendererDevices {
     pub(crate) adapter: IDXGIAdapter1,
-    pub(crate) dxgi_factory: IDXGIFactory6,
+    pub(crate) dxgi_factory: crate::fast::windows_compat::DxgiFactory,
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
     dxgi_device: Option<IDXGIDevice>,
@@ -536,7 +535,7 @@ impl DirectXRenderer {
             resources
                 .swap_chain
                 .ResizeBuffers(
-                    BUFFER_COUNT as u32,
+                    crate::fast::windows_compat::resize_buffer_count(BUFFER_COUNT),
                     width,
                     height,
                     RENDER_TARGET_FORMAT,
@@ -883,17 +882,7 @@ impl DirectXRenderer {
 
     pub(crate) fn get_font_info() -> &'static FontInfo {
         static CACHED_FONT_INFO: OnceLock<FontInfo> = OnceLock::new();
-        CACHED_FONT_INFO.get_or_init(|| unsafe {
-            let factory: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
-            let render_params: IDWriteRenderingParams1 =
-                factory.CreateRenderingParams().unwrap().cast().unwrap();
-            FontInfo {
-                gamma_ratios: gpui::get_gamma_correction_ratios(render_params.GetGamma()),
-                grayscale_enhanced_contrast: render_params.GetGrayscaleEnhancedContrast(),
-                subpixel_enhanced_contrast: render_params.GetEnhancedContrast(),
-                is_bgr: render_params.GetPixelGeometry() == DWRITE_PIXEL_GEOMETRY_BGR,
-            }
-        })
+        CACHED_FONT_INFO.get_or_init(crate::fast::windows_compat::font_rendering_info)
     }
 
     pub(crate) fn mark_drawable(&mut self) {
@@ -1327,7 +1316,7 @@ fn get_comp_device(dxgi_device: &IDXGIDevice) -> Result<IDCompositionDevice> {
 }
 
 pub(crate) fn create_swap_chain_for_composition(
-    dxgi_factory: &IDXGIFactory6,
+    dxgi_factory: &crate::fast::windows_compat::DxgiFactory,
     device: &ID3D11Device,
     width: u32,
     height: u32,
@@ -1353,7 +1342,7 @@ pub(crate) fn create_swap_chain_for_composition(
 }
 
 fn create_swap_chain(
-    dxgi_factory: &IDXGIFactory6,
+    dxgi_factory: &crate::fast::windows_compat::DxgiFactory,
     device: &ID3D11Device,
     hwnd: HWND,
     width: u32,
@@ -1378,7 +1367,7 @@ fn create_swap_chain(
         Flags: 0,
     };
     let swap_chain =
-        unsafe { dxgi_factory.CreateSwapChainForHwnd(device, hwnd, &desc, None, None) }?;
+        crate::fast::windows_compat::create_window_swap_chain(dxgi_factory, device, hwnd, desc)?;
     unsafe { dxgi_factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) }?;
     Ok(swap_chain)
 }

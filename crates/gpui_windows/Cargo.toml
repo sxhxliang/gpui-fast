@@ -85,3 +85,6 @@ serde_json.workspace = true
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_vendor = "win7")'.dependencies]
+gpui_wgpu = { path = "../gpui_wgpu" }
