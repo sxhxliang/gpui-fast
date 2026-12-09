@@ -57,7 +57,17 @@ struct RoundedFrame {
 
 impl RoundedFrame {
     fn region(self) -> HRGN {
-        unsafe { CreateRoundRectRgn(0, 0, self.width, self.height, self.diameter, self.diameter) }
+        // GDI's rounded region drops the final row and column of these bounds.
+        unsafe {
+            CreateRoundRectRgn(
+                0,
+                0,
+                self.width + 1,
+                self.height + 1,
+                self.diameter,
+                self.diameter,
+            )
+        }
     }
 }
 
