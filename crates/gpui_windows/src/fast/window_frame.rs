@@ -91,7 +91,7 @@ pub(crate) fn place(window: &WindowsWindowInner, mut placement: WINDOWPLACEMENT)
             PostMessageW(
                 Some(window.hwnd),
                 WM_GPUI_FORCE_UPDATE_WINDOW,
-                WPARAM(0),
+                WPARAM(window.validation_number),
                 LPARAM(0),
             )?
         };
@@ -105,7 +105,7 @@ pub(crate) fn draw(window: &WindowsWindow, scene: &Scene) {
         // The Win7 blit swap chain can discard a present while hidden. Render
         // first, show at the final position, and submit the buffer immediately.
         let rendered = window.state.renderer.borrow_mut().render(scene, appearance);
-        unsafe { ShowWindow(window.hwnd, show) };
+        let _ = unsafe { ShowWindow(window.hwnd, show) };
         rendered
             .and_then(|()| window.state.renderer.borrow_mut().present())
             .log_err();
