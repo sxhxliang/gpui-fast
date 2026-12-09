@@ -1,13 +1,123 @@
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
-    Graphics::{
-        Dwm::{DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute},
-        Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect},
+use std::{cell::Cell, sync::Once};
+
+use anyhow::Result;
+use gpui::{Scene, WindowKind};
+use gpui_util::ResultExt;
+use windows::{
+    Win32::{
+        Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, WPARAM},
+        Graphics::{
+            Dwm::{DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute},
+            Gdi::{
+                CreateSolidBrush, DeleteObject, FrameRect, GetMonitorInfoW, GetWindowDC, HBRUSH,
+                MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, ReleaseDC,
+            },
+        },
+        UI::{Input::KeyboardAndMouse::GetActiveWindow, WindowsAndMessaging::*},
     },
-    UI::WindowsAndMessaging::*,
+    core::{PCWSTR, w},
 };
 
-use crate::window::WindowsWindowInner;
+use crate::{
+    events::WM_GPUI_FORCE_UPDATE_WINDOW,
+    window::{
+        WINDOW_CLASS_NAME, WindowsWindow, WindowsWindowInner, get_module_handle, window_procedure,
+    },
+};
+
+const OUTLINE_WIDTH: i32 = 1;
+pub(crate) const WINDOW_WITH_SHADOW: PCWSTR = w!("GpuiFast::Win7Window");
+
+pub(crate) struct Frame {
+    outline: bool,
+    first_show: Cell<Option<SHOW_WINDOW_CMD>>,
+}
+
+impl Frame {
+    pub(crate) fn new(outline: bool) -> Self {
+        Self {
+            outline,
+            first_show: Cell::new(None),
+        }
+    }
+}
+
+pub(crate) fn use_outline(kind: &WindowKind, hide_title_bar: bool) -> bool {
+    uses_client_frame(hide_title_bar) && matches!(kind, WindowKind::Normal | WindowKind::Dialog)
+}
+
+pub(crate) fn class_name(outline: bool, default: PCWSTR) -> PCWSTR {
+    if outline { WINDOW_WITH_SHADOW } else { default }
+}
+
+pub(crate) fn register_class(icon: HICON, outline: bool) {
+    static STANDARD: Once = Once::new();
+    static WITH_SHADOW: Once = Once::new();
+    let (registered, style) = if outline {
+        (&WITH_SHADOW, CS_DROPSHADOW)
+    } else {
+        (&STANDARD, WNDCLASS_STYLES(0))
+    };
+    registered.call_once(|| {
+        let background = if outline {
+            HBRUSH::default()
+        } else {
+            unsafe { CreateSolidBrush(COLORREF(0)) }
+        };
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(window_procedure),
+            hIcon: icon,
+            lpszClassName: class_name(outline, WINDOW_CLASS_NAME),
+            style: CS_HREDRAW | CS_VREDRAW | style,
+            hInstance: get_module_handle().into(),
+            hbrBackground: background,
+            ..Default::default()
+        };
+        unsafe { RegisterClassW(&class) };
+    });
+}
+
+pub(crate) fn place(window: &WindowsWindowInner, mut placement: WINDOWPLACEMENT) -> Result<()> {
+    let show = SHOW_WINDOW_CMD(placement.showCmd as i32);
+    let defer_show = uses_client_frame(window.hide_title_bar);
+    if defer_show {
+        placement.showCmd = SW_HIDE.0 as u32;
+    }
+    unsafe { SetWindowPlacement(window.hwnd, &placement)? };
+    if defer_show {
+        window.fast_frame.first_show.set(Some(show));
+        // A hidden HWND cannot wait for its first WM_PAINT.
+        unsafe {
+            PostMessageW(
+                Some(window.hwnd),
+                WM_GPUI_FORCE_UPDATE_WINDOW,
+                WPARAM(0),
+                LPARAM(0),
+            )?
+        };
+    }
+    Ok(())
+}
+
+pub(crate) fn draw(window: &WindowsWindow, scene: &Scene) {
+    let appearance = window.state.background_appearance.get();
+    if let Some(show) = window.fast_frame.first_show.take() {
+        // The Win7 blit swap chain can discard a present while hidden. Render
+        // first, show at the final position, and submit the buffer immediately.
+        let rendered = window.state.renderer.borrow_mut().render(scene, appearance);
+        unsafe { ShowWindow(window.hwnd, show) };
+        rendered
+            .and_then(|()| window.state.renderer.borrow_mut().present())
+            .log_err();
+    } else {
+        window
+            .state
+            .renderer
+            .borrow_mut()
+            .draw(scene, appearance)
+            .log_err();
+    }
+}
 
 pub(crate) fn uses_client_frame(hide_title_bar: bool) -> bool {
     cfg!(target_vendor = "win7") && hide_title_bar
@@ -54,7 +164,8 @@ pub(crate) fn client_size(
     if !uses_client_frame(window.hide_title_bar) || window.state.is_fullscreen() {
         return None;
     }
-    if window.state.is_maximized() {
+    if window.state.is_maximized() || window.fast_frame.outline {
+        let maximized = window.state.is_maximized();
         // A Win7 popup can otherwise maximize beneath the taskbar.
         let rect = unsafe {
             if wparam.0 == 0 {
@@ -63,6 +174,13 @@ pub(crate) fn client_size(
                 &mut (*(lparam.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0]
             }
         };
+        if !maximized {
+            rect.left += OUTLINE_WIDTH;
+            rect.top += OUTLINE_WIDTH;
+            rect.right -= OUTLINE_WIDTH;
+            rect.bottom -= OUTLINE_WIDTH;
+            return Some(0);
+        }
         let monitor = unsafe { MonitorFromRect(rect, MONITOR_DEFAULTTONEAREST) };
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -83,17 +201,52 @@ pub(crate) fn paint_message(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
-    hide_title_bar: bool,
+    window: &WindowsWindowInner,
 ) -> Option<isize> {
-    if !uses_client_frame(hide_title_bar) || unsafe { IsIconic(hwnd) }.as_bool() {
+    if !uses_client_frame(window.hide_title_bar) || unsafe { IsIconic(hwnd) }.as_bool() {
         return None;
     }
     match message {
-        WM_NCPAINT => Some(0),
+        WM_ERASEBKGND => Some(1),
+        WM_NCPAINT => {
+            paint_outline(window, unsafe { GetActiveWindow() } == hwnd);
+            Some(0)
+        }
         // Keep the native activation transition while skipping its frame repaint.
-        WM_NCACTIVATE => Some(unsafe { DefWindowProcW(hwnd, message, wparam, LPARAM(-1)) }.0),
+        WM_NCACTIVATE => {
+            let result = unsafe { DefWindowProcW(hwnd, message, wparam, LPARAM(-1)) };
+            paint_outline(window, wparam.0 != 0);
+            Some(result.0)
+        }
         _ => None,
     }
+}
+
+fn paint_outline(window: &WindowsWindowInner, active: bool) {
+    if !window.fast_frame.outline || window.state.is_maximized() || window.state.is_fullscreen() {
+        return;
+    }
+    let hwnd = window.hwnd;
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+        return;
+    }
+    rect.right -= rect.left;
+    rect.bottom -= rect.top;
+    rect.left = 0;
+    rect.top = 0;
+    let dc = unsafe { GetWindowDC(Some(hwnd)) };
+    if dc.is_invalid() {
+        return;
+    }
+    let brush = unsafe { CreateSolidBrush(COLORREF(if active { 0x00867e76 } else { 0x00a8a29b })) };
+    if !brush.is_invalid() {
+        unsafe {
+            let _ = FrameRect(dc, &rect, brush);
+            let _ = DeleteObject(brush.into());
+        }
+    }
+    unsafe { ReleaseDC(Some(hwnd), dc) };
 }
 
 pub(crate) fn resize_hit_test(
@@ -107,10 +260,15 @@ pub(crate) fn resize_hit_test(
     }
     let mut rect = RECT::default();
     unsafe { GetClientRect(hwnd, &mut rect) }.ok()?;
-    if cursor.x < rect.left
-        || cursor.x >= rect.right
-        || cursor.y < rect.top
-        || cursor.y >= rect.bottom
+    let edge = if window.fast_frame.outline {
+        OUTLINE_WIDTH
+    } else {
+        0
+    };
+    if cursor.x < rect.left - edge
+        || cursor.x >= rect.right + edge
+        || cursor.y < rect.top - edge
+        || cursor.y >= rect.bottom + edge
     {
         return None;
     }

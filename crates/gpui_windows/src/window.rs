@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
     str::FromStr,
-    sync::{Arc, Once, atomic::AtomicBool},
+    sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -94,7 +94,8 @@ pub struct WindowsWindowState {
 }
 
 pub(crate) struct WindowsWindowInner {
-    hwnd: HWND,
+    pub(crate) hwnd: HWND,
+    pub(crate) fast_frame: crate::fast::window_frame::Frame,
     pub(crate) dialog_owner: Rc<crate::dialog::DialogOwner>,
     drop_target_helper: IDropTargetHelper,
     pub(crate) state: WindowsWindowState,
@@ -292,6 +293,7 @@ impl WindowsWindowInner {
 
         Ok(Rc::new(Self {
             hwnd,
+            fast_frame: crate::fast::window_frame::Frame::new(context.fast_outline),
             dialog_owner: crate::dialog::DialogOwner::new(hwnd),
             drop_target_helper: context.drop_target_helper.clone(),
             state,
@@ -420,6 +422,7 @@ pub(crate) struct Callbacks {
 
 struct WindowCreateContext {
     inner: Option<Result<Rc<WindowsWindowInner>>>,
+    fast_outline: bool,
     handle: AnyWindowHandle,
     hide_title_bar: bool,
     display: WindowsDisplay,
@@ -468,7 +471,6 @@ impl WindowsWindow {
             invalidate_devices,
             draw_coordinator,
         } = creation_info;
-        register_window_class(icon);
         let parent_hwnd = if params.kind == WindowKind::Dialog {
             let parent_window = unsafe { GetActiveWindow() };
             if parent_window.is_invalid() {
@@ -488,6 +490,8 @@ impl WindowsWindow {
             .as_ref()
             .map(|titlebar| titlebar.appears_transparent)
             .unwrap_or(true);
+        let fast_outline = crate::fast::window_frame::use_outline(&params.kind, hide_title_bar);
+        crate::fast::window_frame::register_class(icon, fast_outline);
         let window_name = HSTRING::from(
             params
                 .titlebar
@@ -536,6 +540,7 @@ impl WindowsWindow {
         let appearance = system_appearance().unwrap_or_default();
         let mut context = WindowCreateContext {
             inner: None,
+            fast_outline,
             handle,
             hide_title_bar,
             display,
@@ -561,7 +566,7 @@ impl WindowsWindow {
         let creation_result = unsafe {
             CreateWindowExW(
                 dwexstyle,
-                WINDOW_CLASS_NAME,
+                crate::fast::window_frame::class_name(fast_outline, WINDOW_CLASS_NAME),
                 &window_name,
                 dwstyle,
                 fast_rect.0,
@@ -593,7 +598,7 @@ impl WindowsWindow {
             if !params.focus {
                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
             }
-            unsafe { SetWindowPlacement(hwnd, &placement)? };
+            crate::fast::window_frame::place(&this, placement)?;
         } else {
             this.state.initial_placement.set(Some(WindowOpenStatus {
                 placement,
@@ -1057,11 +1062,7 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn draw(&self, scene: &Scene) {
-        self.state
-            .renderer
-            .borrow_mut()
-            .draw(scene, self.state.background_appearance.get())
-            .log_err();
+        crate::fast::window_frame::draw(self, scene);
         crate::fast::frame_schedule::schedule_frame(self);
     }
 
@@ -1464,23 +1465,7 @@ enum WindowOpenState {
 
 pub(crate) const WINDOW_CLASS_NAME: PCWSTR = crate::fast::class_names::WINDOW;
 
-fn register_window_class(icon_handle: HICON) {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(window_procedure),
-            hIcon: icon_handle,
-            lpszClassName: PCWSTR(WINDOW_CLASS_NAME.as_ptr()),
-            style: CS_HREDRAW | CS_VREDRAW,
-            hInstance: get_module_handle().into(),
-            hbrBackground: unsafe { CreateSolidBrush(COLORREF(0x00000000)) },
-            ..Default::default()
-        };
-        unsafe { RegisterClassW(&wc) };
-    });
-}
-
-unsafe extern "system" fn window_procedure(
+pub(crate) unsafe extern "system" fn window_procedure(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
@@ -1540,7 +1525,7 @@ pub(crate) fn window_from_hwnd(hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
     }
 }
 
-fn get_module_handle() -> HMODULE {
+pub(crate) fn get_module_handle() -> HMODULE {
     unsafe {
         let mut h_module = std::mem::zeroed();
         GetModuleHandleExW(

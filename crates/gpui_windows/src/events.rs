@@ -104,8 +104,8 @@ impl WindowsWindowInner {
             WM_EXITSIZEMOVE | WM_EXITMENULOOP => self.handle_size_move_loop_exit(handle),
             WM_TIMER => self.handle_timer_msg(handle, wparam),
             WM_NCCALCSIZE => self.handle_calc_client_size(handle, wparam, lparam),
-            WM_NCPAINT | WM_NCACTIVATE => {
-                crate::fast::window_frame::paint_message(handle, msg, wparam, self.hide_title_bar)
+            WM_NCPAINT | WM_NCACTIVATE | WM_ERASEBKGND => {
+                crate::fast::window_frame::paint_message(handle, msg, wparam, self)
             }
             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change_msg(handle),
