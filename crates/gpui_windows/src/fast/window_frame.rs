@@ -1,7 +1,7 @@
 use std::{cell::Cell, sync::Once};
 
 use anyhow::Result;
-use gpui::{Scene, WindowKind};
+use gpui::{Hsla, Rgba, ScaledPixels, Scene, WindowAppearance, WindowKind, point, rgb};
 use gpui_util::ResultExt;
 use windows::{
     Win32::{
@@ -30,6 +30,7 @@ pub(crate) const WINDOW_WITH_SHADOW: PCWSTR = w!("GpuiFast::Win7Window");
 
 pub(crate) struct Frame {
     outline: bool,
+    surface: Cell<Option<Hsla>>,
     first_show: Cell<Option<SHOW_WINDOW_CMD>>,
 }
 
@@ -37,6 +38,7 @@ impl Frame {
     pub(crate) fn new(outline: bool) -> Self {
         Self {
             outline,
+            surface: Cell::new(None),
             first_show: Cell::new(None),
         }
     }
@@ -101,6 +103,16 @@ pub(crate) fn place(window: &WindowsWindowInner, mut placement: WINDOWPLACEMENT)
 
 pub(crate) fn draw(window: &WindowsWindow, scene: &Scene) {
     let appearance = window.state.background_appearance.get();
+    if window.fast_frame.outline {
+        let width =
+            window.state.logical_size.get().width.as_f32() * window.state.scale_factor.get();
+        let surface = frame_surface(scene, width);
+        if window.fast_frame.surface.replace(surface) != surface
+            && unsafe { IsWindowVisible(window.hwnd) }.as_bool()
+        {
+            paint_outline(window, unsafe { GetActiveWindow() } == window.hwnd);
+        }
+    }
     if let Some(show) = window.fast_frame.first_show.take() {
         // The Win7 blit swap chain can discard a present while hidden. Render
         // first, show at the final position, and submit the buffer immediately.
@@ -117,6 +129,35 @@ pub(crate) fn draw(window: &WindowsWindow, scene: &Scene) {
             .draw(scene, appearance)
             .log_err();
     }
+}
+
+fn frame_surface(scene: &Scene, width: f32) -> Option<Hsla> {
+    // Use the first broad opaque fill at the top of the window. Later quads
+    // may belong to buttons, menus, or a dialog covering the editor.
+    let left = point(ScaledPixels(width * 0.25), ScaledPixels(1.0));
+    let right = point(ScaledPixels(width * 0.75), ScaledPixels(1.0));
+    scene.quads.iter().find_map(|quad| {
+        (quad.bounds.contains(&left)
+            && quad.bounds.contains(&right)
+            && quad.content_mask.bounds.contains(&left)
+            && quad.content_mask.bounds.contains(&right))
+        .then(|| quad.background.as_solid())
+        .flatten()
+        .filter(|color| color.a == 1.0)
+    })
+}
+
+fn outline_color(surface: Hsla, active: bool) -> COLORREF {
+    let surface = Rgba::from(surface);
+    let luminance = 0.2126 * surface.r + 0.7152 * surface.g + 0.0722 * surface.b;
+    let tint = if luminance > 0.5 {
+        rgb(0x000000)
+    } else {
+        rgb(0xffffff)
+    };
+    let color = surface.blend(tint.alpha(if active { 0.10 } else { 0.06 }));
+    let channel = |value: f32| (value * 255.0).round() as u32;
+    COLORREF(channel(color.r) | channel(color.g) << 8 | channel(color.b) << 16)
 }
 
 pub(crate) fn uses_client_frame(hide_title_bar: bool) -> bool {
@@ -239,7 +280,16 @@ fn paint_outline(window: &WindowsWindowInner, active: bool) {
     if dc.is_invalid() {
         return;
     }
-    let brush = unsafe { CreateSolidBrush(COLORREF(if active { 0x00867e76 } else { 0x00a8a29b })) };
+    let surface =
+        window
+            .fast_frame
+            .surface
+            .get()
+            .unwrap_or_else(|| match window.state.appearance.get() {
+                WindowAppearance::Light | WindowAppearance::VibrantLight => rgb(0xf6f6f6).into(),
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => rgb(0x242424).into(),
+            });
+    let brush = unsafe { CreateSolidBrush(outline_color(surface, active)) };
     if !brush.is_invalid() {
         unsafe {
             let _ = FrameRect(dc, &rect, brush);
