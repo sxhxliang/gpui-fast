@@ -9,8 +9,9 @@ use windows::{
         Graphics::{
             Dwm::{DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute},
             Gdi::{
-                CreateSolidBrush, DeleteObject, FrameRect, GetMonitorInfoW, GetWindowDC, HBRUSH,
-                MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, ReleaseDC,
+                CreateRoundRectRgn, CreateSolidBrush, DeleteObject, FrameRect, FrameRgn,
+                GetMonitorInfoW, GetWindowDC, HBRUSH, HRGN, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+                MonitorFromRect, ReleaseDC, SetWindowRgn,
             },
         },
         UI::{Input::KeyboardAndMouse::GetActiveWindow, WindowsAndMessaging::*},
@@ -26,11 +27,13 @@ use crate::{
 };
 
 const OUTLINE_WIDTH: i32 = 1;
+const CORNER_RADIUS: f32 = 8.0;
 pub(crate) const WINDOW_WITH_SHADOW: PCWSTR = w!("GpuiFast::Win7Window");
 
 pub(crate) struct Frame {
     outline: bool,
     surface: Cell<Option<Hsla>>,
+    shape: Cell<Option<RoundedFrame>>,
     first_show: Cell<Option<SHOW_WINDOW_CMD>>,
 }
 
@@ -39,8 +42,65 @@ impl Frame {
         Self {
             outline,
             surface: Cell::new(None),
+            shape: Cell::new(None),
             first_show: Cell::new(None),
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RoundedFrame {
+    width: i32,
+    height: i32,
+    diameter: i32,
+}
+
+impl RoundedFrame {
+    fn region(self) -> HRGN {
+        unsafe { CreateRoundRectRgn(0, 0, self.width, self.height, self.diameter, self.diameter) }
+    }
+}
+
+pub(crate) fn position_changed(window: &WindowsWindowInner) -> Option<isize> {
+    sync_shape(window);
+    None
+}
+
+fn sync_shape(window: &WindowsWindowInner) {
+    let hwnd = window.hwnd;
+    if !window.fast_frame.outline || unsafe { IsIconic(hwnd) }.as_bool() {
+        return;
+    }
+    let shape = if window.state.is_maximized() || window.state.is_fullscreen() {
+        None
+    } else {
+        let mut bounds = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut bounds) }.is_err() {
+            return;
+        }
+        let width = bounds.right - bounds.left;
+        let height = bounds.bottom - bounds.top;
+        let diameter = (2.0 * CORNER_RADIUS * window.state.scale_factor.get()).round() as i32;
+        Some(RoundedFrame {
+            width,
+            height,
+            diameter: diameter.min(width).min(height),
+        })
+    };
+    // SetWindowRgn sends window position messages synchronously.
+    let previous = window.fast_frame.shape.replace(shape);
+    if previous == shape {
+        return;
+    }
+    let region = shape.map(RoundedFrame::region);
+    let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+    if region.is_some_and(|region| region.is_invalid())
+        || unsafe { SetWindowRgn(hwnd, region, visible) } == 0
+    {
+        if let Some(region) = region.filter(|region| !region.is_invalid()) {
+            let _ = unsafe { DeleteObject(region.into()) };
+        }
+        window.fast_frame.shape.set(previous);
     }
 }
 
@@ -87,6 +147,7 @@ pub(crate) fn place(window: &WindowsWindowInner, mut placement: WINDOWPLACEMENT)
     }
     unsafe { SetWindowPlacement(window.hwnd, &placement)? };
     if defer_show {
+        sync_shape(window);
         window.fast_frame.first_show.set(Some(show));
         // A hidden HWND cannot wait for its first WM_PAINT.
         unsafe {
@@ -292,7 +353,13 @@ fn paint_outline(window: &WindowsWindowInner, active: bool) {
     let brush = unsafe { CreateSolidBrush(outline_color(surface, active)) };
     if !brush.is_invalid() {
         unsafe {
-            let _ = FrameRect(dc, &rect, brush);
+            let region = window.fast_frame.shape.get().map(RoundedFrame::region);
+            if let Some(region) = region.filter(|region| !region.is_invalid()) {
+                let _ = FrameRgn(dc, region, brush, OUTLINE_WIDTH, OUTLINE_WIDTH);
+                let _ = DeleteObject(region.into());
+            } else {
+                let _ = FrameRect(dc, &rect, brush);
+            }
             let _ = DeleteObject(brush.into());
         }
     }
