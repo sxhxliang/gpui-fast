@@ -12,6 +12,7 @@ use wgpu::TextureFormat;
 #[derive(Clone)]
 pub struct WgpuContext {
     pub(crate) fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore,
+    pub(crate) fast_x11_egl: crate::fast::x11_egl::SurfaceCompat,
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
     pub device: Arc<wgpu::Device>,
@@ -321,6 +322,7 @@ impl WgpuContext {
             color_texture_format,
             errors,
             fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
+            fast_x11_egl: crate::fast::x11_egl::SurfaceCompat::default(),
         }
     }
 
@@ -421,6 +423,7 @@ impl WgpuContext {
             color_texture_format,
             errors,
             fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore::default(),
+            fast_x11_egl: crate::fast::x11_egl::SurfaceCompat::default(),
         };
         Ok(PreparedWebGraphics { context, surface })
     }
@@ -481,7 +484,7 @@ impl WgpuContext {
     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
-            flags: wgpu::InstanceFlags::default(),
+            flags: crate::fast::x11_egl::instance_flags(),
             backend_options: wgpu::BackendOptions::default(),
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
             display,
