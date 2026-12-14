@@ -17,17 +17,19 @@ use windows::{
     core::PCWSTR,
 };
 
+#[cfg(feature = "d3d11")]
+use crate::graphics::GraphicsSession;
 use crate::*;
 use gpui::*;
 
 pub(crate) const WM_GPUI_CURSOR_STYLE_CHANGED: u32 = WM_USER + 1;
-pub(crate) const WM_GPUI_CLOSE_ONE_WINDOW: u32 = WM_USER + 2;
-pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_USER + 3;
-pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_USER + 4;
-pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_USER + 5;
-pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_USER + 6;
-pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_USER + 7;
-pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
+pub(crate) const WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD: u32 = WM_GPUI_CURSOR_STYLE_CHANGED + 1;
+pub(crate) const WM_GPUI_DOCK_MENU_ACTION: u32 = WM_GPUI_TASK_DISPATCHED_ON_MAIN_THREAD + 1;
+pub(crate) const WM_GPUI_FORCE_UPDATE_WINDOW: u32 = WM_GPUI_DOCK_MENU_ACTION + 1;
+pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_GPUI_FORCE_UPDATE_WINDOW + 1;
+pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_GPUI_KEYBOARD_LAYOUT_CHANGED + 1;
+pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_GPUI_GPU_DEVICE_LOST + 1;
+pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_GPUI_DISPLAYS_CHANGED + 1;
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -112,9 +114,11 @@ impl WindowsWindowInner {
             WM_NCHITTEST => self.handle_hit_test_msg(handle, lparam),
             WM_PAINT => self.handle_paint_msg(handle),
             WM_CLOSE => self.handle_close_msg(),
-            WM_DESTROY => self.handle_destroy_msg(handle),
+            WM_DESTROY => self.handle_destroy_msg(),
             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
-            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(),
+            WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
+                crate::fast::pointer_exit::handle_mouse_leave(self, handle, msg)
+            }
             WM_NCMOUSEMOVE => self.handle_nc_mouse_move_msg(handle, lparam),
             // Treat double click as a second single click, since we track the double clicks ourselves.
             // If you don't interact with any elements, this will fall through to the windows default
@@ -162,9 +166,12 @@ impl WindowsWindowInner {
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
             DM_POINTERHITTEST => self.handle_dm_pointer_hit_test(wparam),
             WM_GETOBJECT => self.handle_wm_getobject(wparam, lparam),
-            WM_GPUI_CURSOR_STYLE_CHANGED
-            | WM_GPUI_FORCE_UPDATE_WINDOW
-            | WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
+            WM_GPUI_PRESENTABILITY_CHANGED => self.handle_presentability_changed(wparam),
+            WM_GPUI_CURSOR_STYLE_CHANGED | WM_GPUI_FORCE_UPDATE_WINDOW => {
+                self.handle_gpui_events(handle, msg, wparam, lparam)
+            }
+            #[cfg(feature = "d3d11")]
+            WM_GPUI_GPU_DEVICE_LOST => self.handle_gpui_events(handle, msg, wparam, lparam),
             _ => None,
         };
         if let Some(n) = handled {
@@ -201,6 +208,7 @@ impl WindowsWindowInner {
                 )?);
             }
         }
+        crate::fast::popup_host::moved(self);
         if let Some(mut callback) = self.state.callbacks.moved.take() {
             callback();
             self.state.callbacks.moved.set(Some(callback));
@@ -231,9 +239,7 @@ impl WindowsWindowInner {
         // Don't resize the renderer when the window is minimized, but record that it was minimized so
         // that on restore the swap chain can be recreated via `update_drawable_size_even_if_unchanged`.
         if wparam.0 == SIZE_MINIMIZED as usize {
-            self.state
-                .restore_from_minimized
-                .set(self.state.callbacks.request_frame.take());
+            crate::fast::minimize_restore::on_minimized(self);
             return Some(0);
         }
 
@@ -242,15 +248,10 @@ impl WindowsWindowInner {
         let new_size = size(DevicePixels(width), DevicePixels(height));
 
         let scale_factor = self.state.scale_factor.get();
-        let mut should_resize_renderer = false;
-        if let Some(restore_from_minimized) = self.state.restore_from_minimized.take() {
-            self.state
-                .callbacks
-                .request_frame
-                .set(Some(restore_from_minimized));
-        } else {
-            should_resize_renderer = true;
-        }
+        let Some(should_resize_renderer) = crate::fast::minimize_restore::on_restored(self, wparam)
+        else {
+            return Some(0);
+        };
 
         self.handle_size_change(new_size, scale_factor, should_resize_renderer);
         Some(0)
@@ -316,13 +317,27 @@ impl WindowsWindowInner {
     }
 
     fn handle_close_msg(&self) -> Option<isize> {
-        let mut callback = self.state.callbacks.should_close.take()?;
-        let should_close = callback();
-        self.state.callbacks.should_close.set(Some(callback));
-        if should_close { None } else { Some(0) }
+        if let Some(mut callback) = self.state.callbacks.should_close.take() {
+            let should_close = callback();
+            self.state.callbacks.should_close.set(Some(callback));
+            if !should_close {
+                return Some(0);
+            }
+        }
+
+        // DefWindowProcW would destroy the HWND before GPUI processes the close.
+        // Leave native destruction to WindowsWindow::drop.
+        if let Some(callback) = self.state.callbacks.close.take() {
+            callback();
+        }
+        Some(0)
     }
 
-    fn handle_destroy_msg(&self, handle: HWND) -> Option<isize> {
+    fn handle_destroy_msg(&self) -> Option<isize> {
+        crate::fast::teardown::on_destroy(&self.state.fast_teardown, self.hwnd);
+        self.destroyed.set(true);
+        // Windows also destroys owned windows when their owner is destroyed.
+        self.unregister();
         let callback = { self.state.callbacks.close.take() };
         // Re-enable parent window if this was a modal dialog
         if let Some(parent_hwnd) = self.parent_hwnd {
@@ -334,15 +349,6 @@ impl WindowsWindowInner {
 
         if let Some(callback) = callback {
             callback();
-        }
-        unsafe {
-            PostMessageW(
-                Some(self.platform_window_handle),
-                WM_GPUI_CLOSE_ONE_WINDOW,
-                WPARAM(self.validation_number),
-                LPARAM(handle.0 as isize),
-            )
-            .log_err();
         }
         Some(0)
     }
@@ -392,7 +398,8 @@ impl WindowsWindowInner {
         if handled { Some(0) } else { Some(1) }
     }
 
-    fn handle_mouse_leave_msg(&self) -> Option<isize> {
+    pub(crate) fn handle_mouse_leave_msg(&self) -> Option<isize> {
+        crate::fast::popup_host::mouse_left(self)?;
         self.state.hovered.set(false);
         // The next window's `WM_SETCURSOR` picks its own cursor, so we just clear
         // the flag for tight `is_cursor_visible()` semantics.
@@ -512,7 +519,7 @@ impl WindowsWindowInner {
         button: MouseButton,
         lparam: LPARAM,
     ) -> Option<isize> {
-        unsafe { ReleaseCapture().log_err() };
+        crate::fast::pointer_exit::release_capture();
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
@@ -573,9 +580,6 @@ impl WindowsWindowInner {
                 .wheel_scroll_lines
                 .get(),
         };
-
-        let wheel_distance =
-            (wparam.signed_hiword() as f32 / WHEEL_DELTA as f32) * wheel_scroll_amount as f32;
         let mut cursor_point = POINT {
             x: lparam.signed_loword().into(),
             y: lparam.signed_hiword().into(),
@@ -583,16 +587,11 @@ impl WindowsWindowInner {
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
         let input = PlatformInput::Scroll(ScrollEvent {
             position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
-            delta: ScrollDelta::Lines(match modifiers.shift {
-                true => Point {
-                    x: wheel_distance,
-                    y: 0.0,
-                },
-                false => Point {
-                    y: wheel_distance,
-                    x: 0.0,
-                },
-            }),
+            delta: crate::fast::page_wheel::scroll_delta(
+                wparam.signed_hiword(),
+                wheel_scroll_amount,
+                modifiers.shift,
+            ),
             modifiers,
             touch_phase: TouchPhase::Moved,
             source: ScrollSource::Pointer,
@@ -691,11 +690,11 @@ impl WindowsWindowInner {
         }
     }
 
-    fn update_ime_enabled(&self, handle: HWND) {
+    pub(crate) fn update_ime_enabled(&self, handle: HWND) {
         let ime_enabled = self
             .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
             .unwrap_or(false);
-        if ime_enabled == self.state.ime_enabled.get() {
+        if !crate::fast::teardown::should_update_ime(self, ime_enabled) {
             return;
         }
         self.state.ime_enabled.set(ime_enabled);
@@ -714,9 +713,7 @@ impl WindowsWindowInner {
                         .ok()
                         .log_err();
                 }
-                ImmAssociateContextEx(handle, HIMC::default(), 0)
-                    .ok()
-                    .log_err();
+                crate::fast::teardown::disassociate_ime(self, handle);
             }
         }
     }
@@ -800,6 +797,7 @@ impl WindowsWindowInner {
 
     fn handle_activate_msg(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
         let activated = wparam.loword() > 0;
+        crate::fast::popup_host::activated(self, activated);
 
         let events = self
             .state
@@ -884,7 +882,7 @@ impl WindowsWindowInner {
         let is_maximized = self.state.is_maximized();
         let new_scale_factor = new_dpi / USER_DEFAULT_SCREEN_DPI as f32;
         self.state.scale_factor.set(new_scale_factor);
-        crate::fast::layers::release_tiles(&mut self.state.renderer.borrow_mut());
+        gpui_d3d11::fast::release_tiles(&mut self.state.renderer.borrow_mut());
         self.state.border_offset.update(handle).log_err();
 
         self.state
@@ -1005,6 +1003,10 @@ impl WindowsWindowInner {
         if !self.hide_title_bar {
             // If the OS draws the title bar, we don't need to handle hit test messages.
             return drag_area;
+        }
+
+        if let Some(button) = crate::fast::caption_buttons::before_resize_band(drag_area) {
+            return Some(button);
         }
 
         let dpi = unsafe { GetDpiForWindow(handle) };
@@ -1301,6 +1303,17 @@ impl WindowsWindowInner {
         None
     }
 
+    /// The vsync thread saw the window become presentable or stop being so.
+    /// Cloaking, e.g. switching virtual desktops, sends the window no message
+    /// of its own.
+    fn handle_presentability_changed(self: &Rc<Self>, wparam: WPARAM) -> Option<isize> {
+        if wparam.0 != self.validation_number {
+            return None;
+        }
+        self.report_visibility();
+        Some(0)
+    }
+
     // The window procedure can run while GPUI is updating this window (e.g.
     // `ShowWindow` from an action handler), so deliver observers after that
     // update completes, as activation does. The state is read at delivery so
@@ -1338,18 +1351,21 @@ impl WindowsWindowInner {
         match message {
             WM_GPUI_CURSOR_STYLE_CHANGED => self.handle_cursor_changed(lparam),
             WM_GPUI_FORCE_UPDATE_WINDOW => self.draw_window(handle, true),
+            #[cfg(feature = "d3d11")]
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             _ => unreachable!(),
         }
     }
 
+    #[cfg(feature = "d3d11")]
     fn handle_device_lost(&self, lparam: LPARAM) -> Option<isize> {
         if lparam.0 == 0 {
             return None;
         }
-        let devices = lparam.0 as *const DirectXDevices;
-        let devices = unsafe { &*devices };
-        if !crate::fast::device_recovery::recover(self, devices) {
+        let graphics = lparam.0 as *const GraphicsSession;
+        // The sender keeps the graphics handle alive for the synchronous message.
+        let graphics = unsafe { &*graphics };
+        if !crate::fast::device_recovery::recover(self, graphics) {
             return Some(0);
         }
         // Make sure the first `draw_window` after recovery (whether it comes
@@ -1413,7 +1429,7 @@ impl WindowsWindowInner {
         });
 
         self.state.callbacks.request_frame.set(Some(request_frame));
-        self.update_ime_enabled(handle);
+        crate::fast::teardown::update_ime_enabled(self, handle);
         #[cfg(test)]
         crate::fast::native_tests::paint_done(handle);
 

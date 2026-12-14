@@ -2,8 +2,12 @@
 //! The operation log retains every boundary so cached painting preserves it.
 
 use std::hash::Hasher;
+use std::time::Duration;
 
-use crate::{Bounds, PaintOperation, Pixels, Point, Primitive, ScaledPixels, Scene, Window};
+use crate::{
+    Bounds, MonochromeSprite, PaintOperation, Pixels, Point, Primitive, ScaledPixels, Scene,
+    SpriteAnimation, SpriteAnimationId, Window,
+};
 
 /// A native material inserted between the background and foreground surfaces.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +77,13 @@ pub(crate) fn begin(scene: &mut Scene, paint: GlassPaint) {
                 _ => {}
             }
         }
+        // Flush any open background layers before handing subsequent pops to
+        // the foreground surface, so primitives painted before the glass
+        // boundary land in the background scene and `layer_stack` stays empty.
+        scene.layer_stack.clear();
+        while let Some(layer) = scene.pending_layers.pop_front() {
+            scene.insert_layer(layer);
+        }
         for bounds in layers {
             foreground.push_layer(bounds);
         }
@@ -133,6 +144,46 @@ pub(crate) fn insert_primitive(scene: &mut Scene, primitive: &Primitive) -> bool
         .paint_operations
         .push(PaintOperation::Primitive(primitive.clone()));
     true
+}
+
+pub(crate) fn insert_animated_sprite(
+    scene: &mut Scene,
+    mut sprite: MonochromeSprite,
+    mut animation: SpriteAnimation,
+) -> bool {
+    let Some(foreground) = scene.native_foreground.as_mut() else {
+        return false;
+    };
+    foreground.insert_animated_sprite(sprite, animation);
+    sprite.animation = SpriteAnimationId(scene.animations.len() as u32);
+    animation.sprite_index = usize::MAX;
+    scene.animations.push(animation);
+    scene
+        .paint_operations
+        .push(PaintOperation::Primitive(Primitive::MonochromeSprite(
+            sprite,
+        )));
+    true
+}
+
+pub(crate) fn animation_frame_interval(
+    scene: &Scene,
+    interval: Option<Duration>,
+) -> Option<Duration> {
+    let foreground = scene
+        .native_foreground
+        .as_deref()
+        .and_then(Scene::animation_frame_interval);
+    match (interval, foreground) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+pub(crate) fn advance_animations(scene: &mut Scene, elapsed: Duration) {
+    if let Some(foreground) = scene.native_foreground.as_mut() {
+        foreground.advance_animations(elapsed);
+    }
 }
 
 pub(crate) fn finish_foreground(scene: &mut Scene) {

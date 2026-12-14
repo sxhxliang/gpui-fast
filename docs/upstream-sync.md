@@ -1,13 +1,22 @@
 # Keeping upstream files upstream
 
-gpui-fast is a fork of GPUI, the UI framework in Zed's `crates/gpui`, together
-with the Zed crates it depends on. Zed keeps changing those crates, and we want
-to take their changes with a merge that mostly resolves itself. That only works
+gpui-fast is a fork of GPUI, whose upstream is GPUI's own repository,
+[zed-industries/gpui](https://github.com/zed-industries/gpui). GPUI keeps
+changing, and we want to take its changes with a merge that mostly resolves
+itself. That only works
 if our changes to upstream's files stay small: a file we rewrote conflicts on
 every sync, a file with a one-line hook almost never does.
 
 So gpui-fast's code lives in files upstream doesn't have, and upstream's files
 only hold the hooks that call into it.
+
+Code comes from zed-industries/gpui commits (`upstream_commit` and
+`import_commit` in [`UPSTREAM`](../UPSTREAM)). What published gpui-fast crates depend on, and
+stay compatible with, is the official GPUI release on crates.io
+(`official_release` in `UPSTREAM`, `upstream_version` in `release.toml`,
+currently 0.3.0): unmodified shared crates such as `gpui_util` and
+`gpui_sum_tree` are taken from it. When a sync moves past a new official
+release, raise both together.
 
 ## The rules
 
@@ -89,6 +98,28 @@ only hold the hooks that call into it.
    The addition is one public function returning a clone of the context in
    the slot, read from a thread-local the one hook in `WgpuRenderer::new`
    (`note_gpu_context`) fills; the slot itself stays private.
+   A fourth exception is `Window::surface_clip` (in `fast::layers::paint`):
+   while a scroll layer's content is painted, the content mask also covers
+   the overscan around the viewport, which only gpui-fast paints. An element
+   placing a native or external GPU surface, such as gpui-webview's, clips it
+   to what shows instead, or the surface shows outside its scroll container
+   for that frame (longbridge/gpui-kit#4057). The addition is one method: the
+   content mask within the viewport of the layer being painted, as hitboxes
+   are clipped (`fast::layers::input::hitbox_mask`), and the content mask
+   outside one. Only elements that call it are clipped.
+   A fifth exception is `ShapedLine::paint_transformed` (in
+   `fast::glyph_transform`): text set on a line and turned, such as a chart's
+   date labels standing on end under its axis. Upstream paints every glyph
+   untransformed, and an element cannot reach the sprites it paints, so
+   turned text cannot be drawn at all; the renderers already apply a sprite's
+   transformation, clipping included, as they do for an SVG's. The method has
+   the shape proposed upstream in zed-industries/zed#59413, which was closed
+   unmerged; drop ours if upstream ever adds it. It paints the line inside the
+   crate-private `Window::with_glyph_transformation`, so its glyphs are
+   rendered without subpixel antialiasing and are not culled by their place on
+   the line. Unlike zed#59413, emoji are painted untransformed: that needs a
+   transformation on every polychrome sprite (images too) and changes to the
+   polychrome shaders, which differ from upstream's here.
 
    Native glass composition is available through the opt-in `native-glass`
    Cargo feature. `gpui_platform/native-glass` enables the GPUI core and
@@ -101,29 +132,34 @@ only hold the hooks that call into it.
    `gpui_macos` composites a native material between their Metal surfaces.
    `MetalRenderer::new_foreground_layer` and `draw_foreground` reuse the
    renderer's device, atlas and command queue while preserving the
-   background display-link drawable. The implementation lives in
+   background layer state. The implementation lives in
    `fast::native_glass` in `gpui`, `gpui_apple` and `gpui_macos`.
 6. **New files only inside `fast/`, or in our own crates** such as
-   `crates/gpui_perf` (benchmarks, examples and the frame-measuring app) and
-   `compat/` (the `gpui-pre-*` stand-ins GPUI Kit applications patch in).
+   `crates/gpui_perf` (benchmarks, examples and the frame-measuring app).
    Documentation goes in `docs/`.
 
 Which directories are upstream's is recorded in [`UPSTREAM`](../UPSTREAM) at
 the repository root: every directory in `crates/` except `gpui_perf`, and
-`tooling/perf`.
+`tooling/perf`. Those under `tracked` follow zed-industries/gpui. Those under
+`frozen` (`util`, `collections`, `zlog`, `tooling/perf` and the like) are Zed
+crates that GPUI's repository dropped when it was split out of Zed's
+([zed-industries/zed](https://github.com/zed-industries/zed), where our copy
+was first imported from, at `344bcda06a`): they are held to the same hook
+rules but no longer synced, and each goes once nothing of ours needs it.
 
 ## Checking
 
 ```sh
-script/check-upstream                   # compare with upstream as imported into our history
-script/check-upstream --zed ~/github/zed  # compare with a zed checkout at the recorded commit
+script/check-upstream                          # compare with upstream as imported into our history
+script/check-upstream --upstream ~/github/gpui  # compare with a zed-industries/gpui checkout at the recorded commit
 script/check-upstream --report          # print the table without failing
 script/check-upstream --all             # also list the changed files that pass
 ```
 
 The script compares every file in the upstream directories with upstream's
 version of it: by default `git show <import_commit>:<path>` from our own history,
-or with `--zed` the same path in a zed checkout at `zed_commit`. It checks the
+or with `--upstream` the same path in a zed-industries/gpui checkout at
+`upstream_commit` (`frozen` directories always come from `import_commit`). It checks the
 working tree, so run it before committing. It fails when:
 
 - a file outside `src/fast/` is added to, or removed from, an upstream
@@ -213,7 +249,7 @@ unchanged, and a new entry needs as good a reason.
 - `crates/gpui/Cargo.toml` names this repository and sets `publish = false`.
 - Window composition, the API of
   [zed#62379](https://github.com/zed-industries/zed/pull/62379), which
-  upstream has not merged yet: native views drawn between a window's GPUI
+  upstream closed without merging: native views drawn between a window's GPUI
   content and its overlays. `gpui` exports `WindowComposition`,
   `WindowCompositionSurface`, `CompositionSurfaceId`,
   `CompositionSurfaceKind`, `PlatformSurfaceAttachment`,
@@ -227,8 +263,13 @@ unchanged, and a new entry needs as good a reason.
   `with_composition_surface`; `gpui_apple` exports `new_overlay_renderer`
 for `gpui_macos`, `WgpuRenderer` gains `new_sharing_atlas` and
 `replace_surface_sharing_context` for `gpui_linux`, and `Background` gains
-`is_opaque` so `gpui_linux` cuts only opaque content out of native surfaces. It all lives in `fast::composition`, so when
-  upstream merges its version, the sync replaces ours with it. Two things
+`is_opaque` so `gpui_linux` cuts only opaque content out of native surfaces. It all lives in `fast::composition`.
+  Upstream instead merged a different, macOS-only API,
+  [zed#67311](https://github.com/zed-industries/zed/pull/67311) `NativeView`
+  (primitives composited into the scene by the Metal renderer). The two
+  coexist: syncs keep upstream's `NativeView` as it is and keep
+  `fast::composition`, which covers macOS, Windows, X11 and Wayland and which
+  gpui-kit's webview and NSH depend on. Neither replaces the other. Two things
   behave differently from the pull request: a retained view drawn again from
   last frame keeps the surface switches it made, and `with_composition_surface`
   inside a scroll layer paints where the layer does. A window that composes
@@ -289,14 +330,72 @@ No application-specific timeline policy belongs here.
   are unchanged; CPU updates refuse GPU-written metadata. A native Metal
   producer interface is outside this extension.
 
-- `scheduler`'s `Clock::utc_now` and `TestClock::set_utc_now` use
-  `SystemTime` (exported next to `Instant`, both from `web_time`) instead of
-  `chrono::DateTime<Utc>`, which leaves `chrono` (RUSTSEC-2026-0543,
-  unmaintained) out of every GPUI application's dependencies. It lives in
-  `scheduler`'s `fast::clock` and `gpui`'s `fast::clock`. Upstream makes the
-  same change in [zed#67089](https://github.com/zed-industries/zed/pull/67089);
-  the sync that brings it keeps upstream's lines in `clock.rs` and
-  `platform_scheduler.rs` and deletes both `fast/clock.rs` files.
+- Deferred layers beyond their window: `Deferred` gains `beyond_window`,
+  which lets a layer (a menu, a tooltip, a popover) extend past the
+  window's edges where the platform can show content there, and `Window`
+  gains `beyond_window_area`, which, while such a layer is prepainted or
+  painted, returns the area it may be placed in, in window coordinates:
+  the visible part of the screen containing the point the layer's
+  `anchored` element is attached at, or, without one, the point the layer
+  sits at, and of the window's screen when no screen contains that point
+  (`None` elsewhere, and where the platform cannot show content outside a
+  window). `anchored` reads it to fit itself to that area instead of the
+  window (one line in `Anchored::prepaint`), and a positioning element of
+  an application's own reads it the same way; `Deferred::prepaint` hands
+  `fast::beyond_window::opt_in` where the layer sits (one line). The layer
+  stays in the window's element tree, and its layout, hit testing, focus,
+  actions and accessibility stay the window's; it paints into a band of the
+  window's scene, which is handed to the platform to draw above the
+  window. A `deferred(..).beyond_window()`
+  inside such a layer is shown above it on a surface of its own; a plain
+  `deferred` inside it stays in it. For the platform side, `gpui` exports
+  `PlatformPopupHost` (whose `popup_room` takes the point a popup is
+  attached at) and `PopupFrame` (both `#[doc(hidden)]`;
+  `PopupFrame::outside_press` is the input a platform hands the window for
+  a press it cannot see, which only the popups' listeners receive), and
+  `PlatformWindow` gains `popup_host`, which returns `None` by default. On
+  a platform without a host, `beyond_window` changes nothing. Where the
+  platform places popups itself and the application knows nothing of the
+  screen (Wayland; `PlatformPopupHost::places_popups` and
+  `take_popup_placement`, both `#[doc(hidden)]` with defaults),
+  `beyond_window_area` is `None`, so a positioning element of the
+  application's own fits to the window and its popup is shown exactly where
+  it is; `anchored` alone lays out as if unconstrained and describes how it
+  is attached (`PopupFrame::anchored`, a `#[doc(hidden)]`
+  `AnchoredPlacement`, exported next to `PopupFrame`), and moves to where
+  the platform put it; what it describes is where its content is laid out
+  (a child may sit away from its origin by insets of its own), so `placed`
+  takes the children's bounds along. For that, `Anchored`'s placement
+  fields and its `Placement` enum are `pub(crate)`, and
+  `Anchored::prepaint` calls `fast::beyond_window::fit_anchored` and
+  `placed` (one line each).
+  `Window::simulate_popup_room` (test-support only) gives the test
+  platform's window a host. It all lives in `fast::beyond_window`;
+  `gpui_macos`'s host, in `fast::popup_host`, shows each popup on a child
+  panel of the window that lets the pointer through outside the popup's
+  hitboxes. `gpui_windows`'s, in `fast::popup_host` too, shows it on a
+  window the GPUI window owns, which never activates, is drawn through
+  DirectComposition with the window's renderer and is never hit, and takes
+  its input on a second window over it whose window region is the popup's
+  hitboxes; `PlatformWindow::popup_host`,
+  three one-line calls in `events.rs` (the window's move, activation and
+  pointer leaving) and one in `fast::teardown` connect it.
+  `gpui_linux`'s X11 host, in `fast::popup_host::x11`, shows it on an
+  override-redirect window with the window's ARGB visual, made like window
+  composition's overlay window, whose input shape is the popup's hitboxes;
+  without a compositing manager there is no room and popups stay in the
+  window. `X11Window::popup_host` and two one-line calls in
+  `X11WindowStatePtr` (`set_bounds`, `set_active`) connect it.
+  Its Wayland host, in `fast::popup_host::wayland`, shows each popup as an
+  `xdg_popup` without a grab, positioned from `PopupFrame::anchored` (flip,
+  slide, resize) or exactly where it is, drawn once configured; the window
+  losing the keyboard, or the compositor dismissing a popup, is the press
+  the popups could not see. `WaylandWindow::popup_host`, one line in
+  `set_focused` and `request_redraw` made `pub(crate)` connect it.
+
+- `ScrollDelta::Pages` carries Windows' page-wheel detents, including fractional
+  detents, across the platform boundary. `ScrollDelta::pixel_delta_for_viewport`
+  lets built-in and custom scroll containers resolve them in their own viewport.
 
 When the check fails, move the change into a `fast/` module and leave a hook
 behind that names it; use `git diff <import_commit> -- <file>` to see what
@@ -304,32 +403,47 @@ differs.
 
 ## Syncing with upstream
 
-Upstream is [zed-industries/zed](https://github.com/zed-industries/zed). The
-commit our copy was taken from is `zed_commit` in `UPSTREAM`, and
-`import_commit` is our commit holding that copy unchanged. To take a newer zed:
+Upstream is [zed-industries/gpui](https://github.com/zed-industries/gpui),
+GPUI's own repository; Zed itself depends on GPUI from there. (Until
+2026-12-10 gpui-fast synced from Zed's repository, which GPUI was split out
+of with its history; zed-industries/gpui@f17d76b891 holds the same crates as
+zed-industries/zed@344bcda06a, our last import from Zed.) The commit our copy
+was taken from is `upstream_commit` in `UPSTREAM`, and `import_commit` is our
+commit holding that copy unchanged. To take a newer GPUI:
 
-1. In a zed checkout, pick the new commit and run
-   `script/import-upstream --zed <checkout> <commit>`. It starts a vendor
-   branch at `import_commit` and replays each zed commit since `zed_commit`
-   that touches a directory listed in `UPSTREAM`, limited to those
-   directories and keeping its author, dates and message, so zed's history
-   of those crates comes along. The branch holds nothing but upstream's code;
-   its last commit is the new vendor commit.
+1. In a zed-industries/gpui checkout, pick the new commit and run
+   `script/import-upstream --upstream <checkout> <commit>` on a case-sensitive
+   file system (Linux; on macOS a case-sensitive APFS disk image for the
+   `--worktree`, since upstream has renamed files by case). It starts a
+   vendor branch at `import_commit` and replays each commit since
+   `upstream_commit` that touches a directory listed under `tracked`, limited
+   to those directories and keeping its author, dates and message, so GPUI's
+   history of those crates comes along. When upstream renames a tracked
+   directory, the rename is replayed and the new path followed; the script
+   prints the `tracked` list to record. The branch holds nothing but
+   upstream's code; its last commit is the new vendor commit.
 2. Merge that branch into ours. Conflicts should only touch hooks; resolve them
-   by keeping upstream's code and putting our hook back. The pull request must
+   by keeping upstream's code and putting our hook back. Where upstream renamed
+   a directory, merge with `git -c merge.directoryRenames=true merge
+   <vendor branch>` so our `fast/` files move along, then rename
+   the crate in the workspace `Cargo.toml`, in the dependents' manifests and
+   `use` paths, and in `script/upstream-allowlist`, `release.toml` and
+   `script/prepare-release.ts`. The pull request must
    be merged with a merge commit, not squashed: the next sync's merge needs
    the vendor commits in `main`'s history.
-   Name our sync commit `chore: Sync GPUI upstream <zed-commit>`, using the
-   short target Zed commit, for example `chore: Sync GPUI upstream a1b71072e5`.
+   Name our sync commit `chore: Sync GPUI upstream <gpui-commit>`, using the
+   short target zed-industries/gpui commit, for example
+   `chore: Sync GPUI upstream 4ad1a2253d`.
    Do not start its title with `Merge`; replayed vendor commits keep their
    original upstream messages.
 3. For every file we redirect with `#[path = "fast/..."]`, look at what
    upstream changed in the original (`git diff <old vendor commit> <new vendor
    commit> -- <file>`) and port it into our copy by hand. The merge won't
    conflict on those files, so this step is easy to forget.
-4. Update `zed_commit` and `import_commit` in `UPSTREAM` to the new zed commit
-   and the new vendor commit, and add or remove entries under `tracked` if zed
-   added or removed crates we use.
+4. Update `upstream_commit` and `import_commit` in `UPSTREAM` to the new
+   upstream commit and the new vendor commit, and add or remove entries under
+   `tracked` if upstream added, renamed or removed crates we use. When a sync
+   leaves a `frozen` crate unused, delete it and its entry.
 5. Look at whether upstream changed how an index under the pointer is found:
    `TextLayout::index_for_position`'s steps from line to line (with
    `WrappedLineLayout::size` and `WrappedLine::len`),

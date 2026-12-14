@@ -21,19 +21,19 @@
 //! was placed as an entity or an `AnyView`, and [`Rebuild`] what it inherited.
 
 use crate::fast::dependencies::RenderDependencies;
+use crate::fast::layers::invalidate::read_an_offset;
 use crate::fast::retained::{EnclosingRetained, OpenPaint};
 use crate::fast::retained::{
     PaintStatus, RetainedLayout, RetainedSubtree, ViewLayoutState, ViewPrepaint, ViewPrepaintState,
 };
 use crate::fast::text_style::TextStyleStack;
 use crate::key_dispatch::{DispatchNodeId, DispatchTree};
-use crate::window::DeferredDraw;
-use crate::window::{PaintIndex, PrepaintStateIndex};
+use crate::window::{DeferredDraw, PaintIndex, PrepaintStateIndex};
 use crate::{
     AnyView, App, Bounds, ContentMask, ElementId, EntityId, FocusId, GlobalElementId, HitboxId,
     LayoutId, Pixels, Point, StyleRefinement, View, ViewElement, Window,
 };
-use collections::FxHashSet;
+use gpui_util::collections::FxHashSet;
 use smallvec::SmallVec;
 use std::{any::TypeId, mem, ops::Range, rc::Rc};
 
@@ -257,6 +257,8 @@ struct Inherited {
     element_offset_stack: Vec<Point<Pixels>>,
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     element_opacity: f32,
+    composition_surface: crate::fast::composition::GapSurface,
+    popup_band: crate::fast::beyond_window::bands::GapBand,
 }
 
 impl Window {
@@ -268,9 +270,13 @@ impl Window {
         rebuild: &Rebuild,
         content_mask: ContentMask<Pixels>,
         opacity: f32,
+        composition_surface: Option<crate::fast::composition::CompositionSurfaceId>,
+        popup_band: u32,
     ) -> Inherited {
         let parent_ids = &id.ids[..id.ids.len() - 1];
         Inherited {
+            composition_surface: crate::fast::composition::enter_gap(self, composition_surface),
+            popup_band: crate::fast::beyond_window::bands::enter_gap(self, popup_band),
             element_id_stack: mem::replace(&mut self.element_id_stack, {
                 let mut stack = crate::window::ElementIdStack::default();
                 for id in parent_ids {
@@ -302,6 +308,8 @@ impl Window {
         self.element_offset_stack = inherited.element_offset_stack;
         self.rem_size_override_stack = inherited.rem_size_override_stack;
         self.element_opacity = inherited.element_opacity;
+        crate::fast::composition::leave_gap(self, inherited.composition_surface);
+        crate::fast::beyond_window::bands::leave_gap(self, inherited.popup_band);
     }
 
     /// Lays out the view `id`, dirty only because views nested in it are, as
@@ -312,6 +320,7 @@ impl Window {
         if self.refreshing
             || cx.has_active_drag()
             || crate::fast::a11y::stale(&self.a11y)
+            || self.fonts_stale()
             || self.is_inspector_picking(cx)
             || self.retained_state.dirty_subtrees.contains(id)
             || self.next_frame.retained.by_id.contains_key(id)
@@ -327,22 +336,23 @@ impl Window {
         let records = &self.rendered_frame.retained.records;
         let record = &records[previous];
         let layout = record.layout.as_ref()?;
-        if layout.rem_size != self.rem_size()
+        // A rebuilt gap can change an offset after gap selection. Let
+        // ordinary drawing check each view's reads when it tries to reuse it.
+        if read_an_offset(&record.dependencies)
+            || layout.rem_size != self.rem_size()
             || layout.text_style != self.text_style()
             || cx.dependencies_changed(&record.own_dependencies, self.inside_notified_view())
-            || crate::fast::layers::invalidate::offset_read_changed(self, &record.own_dependencies)
             || !self.hovers_unchanged(&record.own_hovers)
         {
             return None;
         }
 
-        // The outermost dirty views nested in it are the gaps. Every view
-        // around a dirty one is dirty too, so a clean one holds none.
+        // The outermost invalidated views nested in it are the gaps.
         let mut gaps = Vec::new();
         let mut index = previous + 1;
         while index <= previous + record.nested {
             let nested = &records[index];
-            if view_entity(&nested.id).is_some_and(|entity| self.dirty_views.contains(&entity)) {
+            if self.nested_record_needs_rebuild(nested, false, cx) {
                 if nested.rebuild.is_none()
                     || nested.layout.is_none()
                     || !matches!(nested.paint, PaintStatus::Painted { .. })
@@ -434,7 +444,7 @@ impl Window {
                 }
             }
         }
-        if !same_roots {
+        if !same_roots || self.fonts_stale() {
             // The view around them is built after all; the views built so
             // far are taken over by their elements there, not built twice.
             self.layout_engine.as_mut().unwrap().release_kept(&kept);
@@ -500,6 +510,7 @@ impl Window {
         if self.refreshing
             || cx.has_active_drag()
             || crate::fast::a11y::stale(&self.a11y)
+            || self.fonts_stale()
             || self.is_inspector_picking(cx)
             || self.retained_state.dirty_subtrees.contains(id)
             || self.next_frame.retained.by_id.contains_key(id)
@@ -517,8 +528,8 @@ impl Window {
         }
         let records = &self.rendered_frame.retained.records;
         let record = &records[previous];
-        if cx.notified_dependencies_changed(&record.own_dependencies)
-            || crate::fast::layers::invalidate::offset_read_changed(self, &record.own_dependencies)
+        if read_an_offset(&record.dependencies)
+            || cx.notified_dependencies_changed(&record.own_dependencies)
             || !self.hovers_unchanged(&record.own_hovers)
         {
             return None;
@@ -528,7 +539,7 @@ impl Window {
         let mut index = previous + 1;
         while index <= previous + record.nested {
             let nested = &records[index];
-            if view_entity(&nested.id).is_some_and(|entity| self.dirty_views.contains(&entity)) {
+            if self.nested_record_needs_rebuild(nested, true, cx) {
                 if !nested
                     .rebuild
                     .as_ref()
@@ -563,6 +574,9 @@ impl Window {
             .into_iter()
             .map(|gap| self.cached_gap(gap, cx))
             .collect::<Option<Vec<_>>>()?;
+        // As in `splice_layout`: keep the reused parts' reads in the window's
+        // entity subscriptions and in any enclosing dependency recording.
+        cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
         Some(Splice {
             previous,
             entity_updates,
@@ -570,6 +584,30 @@ impl Window {
             layout,
             held: Vec::new(),
         })
+    }
+
+    /// Whether last frame's view `nested`, inside a view being drawn around
+    /// the views nested in it that changed, changed itself: it was notified
+    /// or marked, an offset or a hover it read changed, or, as for the view
+    /// around it, an entity or a global it read did.
+    fn nested_record_needs_rebuild(
+        &self,
+        nested: &RetainedSubtree,
+        cached: bool,
+        cx: &App,
+    ) -> bool {
+        if view_entity(&nested.id).is_some_and(|entity| self.dirty_views.contains(&entity))
+            || self.retained_state.dirty_subtrees.contains(&nested.id)
+            || crate::fast::layers::invalidate::offset_read_changed(self, &nested.dependencies)
+            || !self.hovers_unchanged(&nested.hover_dependencies)
+        {
+            return true;
+        }
+        if cached {
+            cx.notified_dependencies_changed(&nested.dependencies)
+        } else {
+            cx.dependencies_changed(&nested.dependencies, self.inside_notified_view())
+        }
     }
 
     /// The cached view last frame's record `record` stands for, to be built
@@ -587,7 +625,10 @@ impl Window {
             crate::fast::layout_key::pop_layout_key(window);
             key
         });
-        let mut view = ViewElement::new(rebuild.view.clone()).rebuildable(rebuild.view.clone());
+        // Named for the view's type, as where it was first drawn (see [`rebuildable`]),
+        // so the profiler's view timings do not call every view built again on its own
+        // `AnyView`.
+        let mut view = rebuildable(rebuild.view.clone(), rebuild.view.clone());
         view.cached_style = rebuild.cached_style.clone();
         // Nothing is read laying it out, but what it reads from here on is
         // checked from now.
@@ -614,10 +655,12 @@ impl Window {
     /// still stands. Checked once layout is computed, when a gap was laid out
     /// differently.
     pub(crate) fn splice_layout_holds(&self, splice: &Splice) -> bool {
-        self.layout_engine
-            .as_ref()
-            .unwrap()
-            .layouts_unchanged(&splice.held)
+        !self.fonts_stale()
+            && self
+                .layout_engine
+                .as_ref()
+                .unwrap()
+                .layouts_unchanged(&splice.held)
     }
 
     /// Builds the view last frame's record `record` stands for again, where
@@ -640,8 +683,18 @@ impl Window {
         let recording = self.record_claimed_layout_keys();
         let element_states_start = self.next_frame.accessed_element_states.len();
         let dependency_recording = cx.begin_recording_dependencies();
-        let inherited = self.enter_gap(&global_id, &rebuild, context.content_mask, context.opacity);
-        let mut view = ViewElement::new(rebuild.view.clone()).rebuildable(rebuild.view.clone());
+        let inherited = self.enter_gap(
+            &global_id,
+            &rebuild,
+            context.content_mask,
+            context.opacity,
+            context.composition_surface,
+            context.popup_band,
+        );
+        // Named for the view's type, as where it was first drawn (see [`rebuildable`]),
+        // so the profiler's view timings do not call every view built again on its own
+        // `AnyView`.
+        let mut view = rebuildable(rebuild.view.clone(), rebuild.view.clone());
         view.cached_style = rebuild.cached_style.clone();
         // What its element's request for layout does, inside the view around
         // it.
@@ -826,8 +879,14 @@ impl Window {
             let copied_node = parent
                 .and_then(|parent| dispatch.copied(parent))
                 .filter(|&node| self.next_frame.dispatch_tree.active_node_id() == Some(node));
-            let inherited =
-                self.enter_gap(&gap_id, &rebuild, context.content_mask, context.opacity);
+            let inherited = self.enter_gap(
+                &gap_id,
+                &rebuild,
+                context.content_mask,
+                context.opacity,
+                context.composition_surface,
+                context.popup_band,
+            );
             // What its element's prepaint does, inside the view around it.
             let bounds = gap
                 .bounds
@@ -855,7 +914,7 @@ impl Window {
             gap.prepainted = Some((node, prepaint));
             self.leave_gap(inherited);
 
-            cursor = gap_range.end.clone();
+            cursor = gap_range.end;
             next_record = gap.record + gap_nested + 1;
         }
         let segment = gaps.len();
@@ -927,6 +986,7 @@ impl Window {
         dispatch: &mut OpenDispatchCopy,
     ) -> Vec<usize> {
         crate::fast::a11y::reuse_prepaint(self, &range);
+        crate::fast::beyond_window::bands::reuse_prepaint(self, &range);
         self.next_frame.hitboxes.extend(
             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                 .iter()
@@ -973,6 +1033,8 @@ impl Window {
                 paint_range: deferred_draw.paint_range.clone(),
                 accessed_entities: deferred_draw.accessed_entities.clone(),
                 enclosing_retained: EnclosingRetained::default(),
+                retained_records: deferred_draw.retained_records.clone(),
+                fast_beyond_window: deferred_draw.fast_beyond_window,
             });
         }
         removed_states
@@ -1054,8 +1116,14 @@ impl Window {
 
             segments.push((cursor.clone(), self.paint_index()));
             self.reuse_paint(cursor.clone()..gap_range.start.clone());
-            let inherited =
-                self.enter_gap(&gap_id, &rebuild, context.content_mask, context.opacity);
+            let inherited = self.enter_gap(
+                &gap_id,
+                &rebuild,
+                context.content_mask,
+                context.opacity,
+                context.composition_surface,
+                context.popup_band,
+            );
             // What its element's paint does, inside the view around it.
             let element_id = gap.element_id();
             if let Some((node, prepaint)) = gap.prepainted.as_mut() {
@@ -1071,7 +1139,7 @@ impl Window {
                 self.element_id_stack.pop();
             }
             self.leave_gap(inherited);
-            cursor = gap_range.end.clone();
+            cursor = gap_range.end;
         }
         segments.push((cursor.clone(), self.paint_index()));
         self.reuse_paint(cursor..paint_range.end);

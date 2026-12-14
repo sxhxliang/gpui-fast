@@ -6,7 +6,7 @@ use gpui::Scene;
 use objc2::{Message, rc::Retained};
 use objc2_quartz_core::CAMetalLayer;
 
-use crate::metal_renderer::{DisplayLinkMode, MetalRenderer};
+use crate::metal_renderer::MetalRenderer;
 
 impl MetalRenderer {
     /// Create a transparent surface sharing this renderer's device and atlas.
@@ -24,12 +24,14 @@ impl MetalRenderer {
         layer.setPresentsWithTransaction(self.presents_with_transaction());
         let previous_layer = self.layer.replace(layer.retain());
         let previous_opaque = mem::replace(&mut self.opaque, false);
-        // Display-link drawables belong to the background. The foreground
-        // acquires its own drawable without consuming that pending frame.
-        let previous_display_link_mode =
-            mem::replace(&mut self.display_link_mode, DisplayLinkMode::Detached);
+        let previous_shows_native_views = mem::replace(&mut self.shows_native_views, false);
+        let previous_missed_present = self.fast_missed_present();
         self.draw(scene);
-        self.display_link_mode = previous_display_link_mode;
+        crate::fast::missed_present::merge_prior(
+            &self.fast_missed_present,
+            previous_missed_present,
+        );
+        self.shows_native_views = previous_shows_native_views;
         self.opaque = previous_opaque;
         self.layer = previous_layer;
     }
@@ -47,36 +49,27 @@ mod tests {
     use crate::metal_renderer::MetalRenderer;
 
     #[test]
-    fn foreground_drawing_preserves_background_display_link_drawable() -> Result<()> {
+    fn foreground_drawing_restores_background_layer_and_opacity() -> Result<()> {
         let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
         renderer.update_drawable_size(size(DevicePixels(64), DevicePixels(64)));
         let background_layer = renderer
             .layer()
             .context("missing background layer")?
             .retain();
-        let drawable = background_layer
-            .nextDrawable()
-            .context("background layer must supply a drawable")?;
-        renderer.set_display_link_attached(true);
-        renderer.set_frame_drawable(Some(drawable.clone()));
 
         let foreground_layer = renderer.new_foreground_layer();
         foreground_layer.setDrawableSize(CGSize::new(64., 64.));
         renderer.draw_foreground(&Scene::default(), &foreground_layer);
 
-        let remaining = renderer
-            .set_frame_drawable(None)
-            .context("foreground drawing consumed the background drawable")?;
-        assert!(ptr::eq(&*remaining, &*drawable));
         assert!(ptr::eq(
             renderer
                 .layer()
                 .context("missing restored background layer")?,
             &*background_layer,
         ));
-        renderer.set_frame_drawable(Some(remaining));
+        assert!(renderer.opaque);
+        assert!(!renderer.shows_native_views);
         renderer.draw(&Scene::default());
-        assert!(renderer.set_frame_drawable(None).is_none());
         Ok(())
     }
 }

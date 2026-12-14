@@ -46,6 +46,7 @@ mod interactive;
 mod key_dispatch;
 mod keymap;
 mod path_builder;
+mod path_winding;
 mod platform;
 mod platform_scheduler;
 mod scene;
@@ -57,6 +58,7 @@ mod subscription;
 mod svg_renderer;
 #[path = "fast/tab_stop.rs"]
 mod tab_stop;
+#[path = "fast/taffy.rs"]
 mod taffy;
 mod text_system;
 mod util;
@@ -126,6 +128,8 @@ pub use elements::*;
 pub use executor::*;
 #[doc(hidden)]
 pub use fast::app_borrow::app_is_borrowed;
+#[doc(hidden)]
+pub use fast::beyond_window::{AnchoredPlacement, PlatformPopupHost, PopupFrame};
 pub use fast::composition::{
     ComposedScene, ComposedSceneLayer, CompositionSurfaceId, CompositionSurfaceKind,
     PlatformCompositionSurface, PlatformCompositionSurfaceContent, PlatformSurfaceAttachment,
@@ -136,7 +140,7 @@ pub use fast::dynamic_textures::{
 };
 pub use fast::layers::scene::{
     LAYER_TILE_TEXTURE_BASE, LayerContent, LayerFrame, LayerKey, SceneLayers, TileCoord,
-    decode_layer_tile, layer_tile_id, layer_tile_texture_id,
+    decode_layer_tile, layer_tile_id, layer_tile_texture_id, painted_path_key,
 };
 #[cfg(feature = "native-glass")]
 pub use fast::native_glass::NativeGlass;
@@ -155,6 +159,7 @@ pub use inspector::*;
 pub use interactive::*;
 pub use keymap::*;
 pub use path_builder::*;
+pub(crate) use path_winding::*;
 pub use platform::*;
 pub use profiler::*;
 pub use refineable::*;
@@ -212,6 +217,7 @@ pub trait AppContext {
     ) -> Entity<T>;
 
     /// Update a entity in the app context.
+    #[track_caller]
     fn update_entity<T, R>(
         &mut self,
         handle: &Entity<T>,

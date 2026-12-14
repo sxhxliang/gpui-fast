@@ -57,7 +57,7 @@ pub(crate) fn instance_flags() -> wgpu::InstanceFlags {
 
 #[cfg(all(not(feature = "x11-egl-compat"), not(target_family = "wasm")))]
 pub(crate) fn new<W>(
-    _gpu_context: &GpuContext,
+    gpu_context: &GpuContext,
     _window: &W,
     _config: &WgpuSurfaceConfig,
     _compositor_gpu: Option<CompositorGpuHint>,
@@ -65,6 +65,7 @@ pub(crate) fn new<W>(
 where
     W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
 {
+    let _ = gpu_context.borrow().as_ref().map(|ctx| ctx.fast_x11_egl);
     Ok(None)
 }
 
