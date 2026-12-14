@@ -54,7 +54,7 @@ pub(crate) fn keep_factories_loaded() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(all(feature = "win7", target_vendor = "win7"))))]
 mod tests {
     use std::process::Command;
 

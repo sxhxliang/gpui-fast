@@ -1,15 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "compat/gpui-fast",
-    "compat/gpui-fast-platform",
-    "compat/gpui-fast-web",
-    "compat/gpui-pre",
-    "compat/gpui-pre-macros",
-    "compat/gpui-pre-platform",
-    "compat/gpui-pre-reqwest-client",
-    "compat/gpui-pre-sum-tree",
-    "compat/gpui-pre-web",
     "crates/bench_metrics",
     "crates/collections",
     "crates/gpui",

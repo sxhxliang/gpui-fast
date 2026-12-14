@@ -3097,28 +3097,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpui-fast"
-version = "0.1.17"
-dependencies = [
- "gpui 0.2.2",
-]
-
-[[package]]
-name = "gpui-fast-platform"
-version = "0.1.17"
-dependencies = [
- "gpui 0.2.2",
- "gpui_platform 0.1.0",
-]
-
-[[package]]
-name = "gpui-fast-web"
-version = "0.1.17"
-dependencies = [
- "gpui_web",
-]
-
-[[package]]
 name = "gpui-macros"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3128,49 +3106,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
-]
-
-[[package]]
-name = "gpui-pre"
-version = "0.3.12"
-dependencies = [
- "gpui 0.2.2",
-]
-
-[[package]]
-name = "gpui-pre-macros"
-version = "0.3.12"
-dependencies = [
- "gpui_macros",
-]
-
-[[package]]
-name = "gpui-pre-platform"
-version = "0.3.12"
-dependencies = [
- "gpui 0.2.2",
- "gpui_platform 0.1.0",
-]
-
-[[package]]
-name = "gpui-pre-reqwest-client"
-version = "0.3.12"
-dependencies = [
- "reqwest_client",
-]
-
-[[package]]
-name = "gpui-pre-sum-tree"
-version = "0.3.12"
-dependencies = [
- "sum_tree",
-]
-
-[[package]]
-name = "gpui-pre-web"
-version = "0.3.12"
-dependencies = [
- "gpui_web",
 ]
 
 [[package]]

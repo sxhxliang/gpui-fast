@@ -4,7 +4,11 @@ use windows::Win32::{
         Dwm::{DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute},
         Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect},
     },
-    UI::WindowsAndMessaging::*,
+    UI::WindowsAndMessaging::{
+        DefWindowProcW, GetClientRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
+        HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic, NCCALCSIZE_PARAMS, WINDOW_EX_STYLE, WINDOW_STYLE,
+        WM_NCACTIVATE, WM_NCPAINT, WS_CAPTION, WS_EX_DLGMODALFRAME, WS_POPUP,
+    },
 };
 
 use crate::window::WindowsWindowInner;

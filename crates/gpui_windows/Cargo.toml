@@ -81,4 +81,4 @@ gpui = { workspace = true, features = ["test-support"] }
 gpui_d3d11 = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_vendor = "win7")'.dependencies]
-gpui_wgpu = { path = "../gpui_wgpu", optional = true }
+gpui_wgpu = { workspace = true, optional = true }

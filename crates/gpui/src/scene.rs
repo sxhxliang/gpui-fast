@@ -301,10 +301,6 @@ impl Scene {
 
     // fast: fast::scene::insert_quad_pieces gives a split quad one place in the drawing order.
     pub(crate) fn fast_top_level(&self) -> bool {
-        #[cfg(feature = "native-glass")]
-        if self.native_foreground.is_some() {
-            return false;
-        }
         self.layer_stack.is_empty()
     }
 
