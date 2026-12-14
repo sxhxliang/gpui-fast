@@ -16,6 +16,7 @@ doctest = false
 default = ["gpui/default"]
 test-support = ["gpui/test-support"]
 screen-capture = ["gpui/screen-capture", "scap"]
+win7 = ["dep:gpui_wgpu"]
 
 [dependencies]
 gpui.workspace = true
@@ -87,4 +88,4 @@ serde_json.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_vendor = "win7")'.dependencies]
-gpui_wgpu = { path = "../gpui_wgpu" }
+gpui_wgpu = { path = "../gpui_wgpu", optional = true }

@@ -21,7 +21,9 @@ runtime_shaders = ["gpui_runtime/runtime_shaders"]
 screen-capture = ["gpui_runtime/screen-capture"]
 test-support = ["gpui_runtime/test-support"]
 wayland = ["gpui_runtime/wayland"]
+win7 = ["gpui_runtime/win7"]
 x11 = ["gpui_runtime/x11"]
+x11-egl-compat = ["gpui_runtime/x11-egl-compat"]
 
 [dependencies]
 gpui_runtime = { package = "gpui_platform", path = "../../crates/gpui_platform", default-features = false }

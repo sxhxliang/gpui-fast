@@ -10,7 +10,7 @@ use windows::Win32::{
 use crate::window::WindowsWindowInner;
 
 pub(crate) fn uses_client_frame(hide_title_bar: bool) -> bool {
-    cfg!(target_vendor = "win7") && hide_title_bar
+    cfg!(all(feature = "win7", target_vendor = "win7")) && hide_title_bar
 }
 
 pub(crate) fn styles(

@@ -1,8 +1,8 @@
 //! Compatibility fallbacks for Linux X11 GPUs and older display stacks.
 //!
-//! Two gaps keep older Linux desktops (such as Kylin V10 / UOS V20 on Ubuntu
-//! 20.04 with `libglvnd < 1.3.3` and Mesa 21.2) from configuring a wgpu
-//! surface:
+//! Enabled by the `x11-egl-compat` feature. Two gaps keep older Linux desktops
+//! (such as Kylin V10 / UOS V20 on Ubuntu 20.04 with `libglvnd < 1.3.3` and
+//! Mesa 21.2) from configuring a wgpu surface:
 //!
 //! - `gpui_linux` hands wgpu `RawDisplayHandle::Xcb` / `RawWindowHandle::Xcb`,
 //!   so `wgpu-hal` requires `EGL_EXT_platform_xcb` for OpenGL/EGL. `libglvnd`
@@ -15,38 +15,74 @@
 //!   `conformanceVersion = 0.0.0.0`, which `wgpu-hal` hides unless
 //!   `ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER` is set on the instance.
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 use std::ffi::{c_int, c_ulong};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 use std::rc::Rc;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 use std::sync::Arc;
 
 #[cfg(not(target_family = "wasm"))]
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 use raw_window_handle::{
-    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
-    RawWindowHandle, XlibDisplayHandle, XlibWindowHandle,
+    DisplayHandle, HandleError, RawDisplayHandle, RawWindowHandle, XlibDisplayHandle,
+    XlibWindowHandle,
 };
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 use crate::wgpu_renderer::{RendererState, create_surface};
 #[cfg(not(target_family = "wasm"))]
-use crate::{
-    CompositorGpuHint, GpuContext, WgpuAtlas, WgpuContext, WgpuRenderer, WgpuSurfaceConfig,
-};
+use crate::{CompositorGpuHint, GpuContext, WgpuRenderer, WgpuSurfaceConfig};
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
+use crate::{WgpuAtlas, WgpuContext};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct SurfaceCompat {
+    #[cfg(feature = "x11-egl-compat")]
     xlib_gl_surface: bool,
 }
 
 #[cfg(not(target_family = "wasm"))]
+pub(crate) fn instance_flags() -> wgpu::InstanceFlags {
+    #[cfg(all(feature = "x11-egl-compat", target_os = "linux"))]
+    {
+        wgpu::InstanceFlags::default() | wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER
+    }
+    #[cfg(not(all(feature = "x11-egl-compat", target_os = "linux")))]
+    {
+        wgpu::InstanceFlags::default()
+    }
+}
+
+#[cfg(all(not(feature = "x11-egl-compat"), not(target_family = "wasm")))]
+pub(crate) fn new<W>(
+    _gpu_context: &GpuContext,
+    _window: &W,
+    _config: &WgpuSurfaceConfig,
+    _compositor_gpu: Option<CompositorGpuHint>,
+) -> anyhow::Result<Option<WgpuRenderer>>
+where
+    W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
+{
+    Ok(None)
+}
+
+#[cfg(all(not(feature = "x11-egl-compat"), not(target_family = "wasm")))]
+pub(crate) fn recover<W>(_renderer: &mut WgpuRenderer, _window: &W) -> anyhow::Result<bool>
+where
+    W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
+{
+    Ok(false)
+}
+
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 #[derive(Debug)]
 struct XlibDefaultDisplay {
     screen: c_int,
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 impl HasDisplayHandle for XlibDefaultDisplay {
     fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
         let handle = XlibDisplayHandle::new(None, self.screen);
@@ -55,19 +91,7 @@ impl HasDisplayHandle for XlibDefaultDisplay {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
-pub(crate) fn instance_flags() -> wgpu::InstanceFlags {
-    #[cfg(target_os = "linux")]
-    {
-        wgpu::InstanceFlags::default() | wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        wgpu::InstanceFlags::default()
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 pub(crate) fn new<W>(
     gpu_context: &GpuContext,
     window: &W,
@@ -126,7 +150,7 @@ where
     Ok(Some(renderer))
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 pub(crate) fn recover<W>(renderer: &mut WgpuRenderer, window: &W) -> anyhow::Result<bool>
 where
     W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
@@ -219,7 +243,7 @@ where
     Ok(true)
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 fn init_xcb_or_xlib<W>(
     window: &W,
     raw_window_handle: RawWindowHandle,
@@ -274,7 +298,7 @@ where
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 fn try_xlib_gl(
     (screen, xlib_window_handle): (c_int, RawWindowHandle),
     config: &WgpuSurfaceConfig,
@@ -301,7 +325,7 @@ fn try_xlib_gl(
     Ok((context, surface))
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 fn surface_window_handle(
     compat: SurfaceCompat,
     raw_window_handle: RawWindowHandle,
@@ -313,7 +337,7 @@ fn surface_window_handle(
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 fn xcb_to_xlib_handles(
     raw_display_handle: Option<RawDisplayHandle>,
     raw_window_handle: RawWindowHandle,
@@ -325,7 +349,7 @@ fn xcb_to_xlib_handles(
     Some((display.screen, xlib_window))
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "x11-egl-compat", not(target_family = "wasm")))]
 fn xcb_to_xlib_window_handle(raw_window_handle: RawWindowHandle) -> Option<RawWindowHandle> {
     let RawWindowHandle::Xcb(handle) = raw_window_handle else {
         return None;
@@ -337,67 +361,74 @@ fn xcb_to_xlib_window_handle(raw_window_handle: RawWindowHandle) -> Option<RawWi
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
-    use std::ffi::c_ulong;
-    use std::num::NonZeroU32;
-
-    use raw_window_handle::{
-        RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, XcbDisplayHandle, XcbWindowHandle,
-    };
-
-    use super::{SurfaceCompat, instance_flags, surface_window_handle, xcb_to_xlib_handles};
+    use super::instance_flags;
 
     #[test]
-    fn converts_xcb_handles_to_xlib_preserving_screen_window_and_visual() {
-        let display = RawDisplayHandle::Xcb(XcbDisplayHandle::new(None, 2));
-        let mut window = XcbWindowHandle::new(NonZeroU32::new(0x1234_5678).unwrap());
-        window.visual_id = NonZeroU32::new(0x21);
-        let raw_window = RawWindowHandle::Xcb(window);
-
-        let (screen, converted) =
-            xcb_to_xlib_handles(Some(display), raw_window).expect("xcb handles convert");
-        assert_eq!(screen, 2);
-        match converted {
-            RawWindowHandle::Xlib(xlib) => {
-                assert_eq!(xlib.window, c_ulong::from(0x1234_5678u32));
-                assert_eq!(xlib.visual_id, c_ulong::from(0x21u32));
-            }
-            other => panic!("expected Xlib window handle, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn ignores_non_xcb_display_handles() {
-        let display =
-            RawDisplayHandle::Wayland(WaylandDisplayHandle::new(std::ptr::NonNull::dangling()));
-        let window = RawWindowHandle::Xcb(XcbWindowHandle::new(NonZeroU32::new(1).unwrap()));
-        assert!(xcb_to_xlib_handles(Some(display), window).is_none());
-        assert!(xcb_to_xlib_handles(None, window).is_none());
-    }
-
-    #[test]
-    fn surface_window_handle_only_rewrites_when_xlib_gl_fallback_is_active() {
-        let window = RawWindowHandle::Xcb(XcbWindowHandle::new(NonZeroU32::new(42).unwrap()));
-        assert_eq!(
-            surface_window_handle(SurfaceCompat::default(), window),
-            window
-        );
-        assert!(matches!(
-            surface_window_handle(
-                SurfaceCompat {
-                    xlib_gl_surface: true
-                },
-                window
-            ),
-            RawWindowHandle::Xlib(xlib) if xlib.window == c_ulong::from(42u32)
-        ));
-    }
-
-    #[test]
-    fn linux_instance_flags_allow_noncompliant_adapters() {
+    fn instance_flags_follow_x11_egl_compat_feature() {
         let flags = instance_flags();
         assert_eq!(
             flags.contains(wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER),
-            cfg!(target_os = "linux")
+            cfg!(all(feature = "x11-egl-compat", target_os = "linux"))
         );
+    }
+
+    #[cfg(feature = "x11-egl-compat")]
+    mod enabled {
+        use std::ffi::c_ulong;
+        use std::num::NonZeroU32;
+
+        use raw_window_handle::{
+            RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, XcbDisplayHandle,
+            XcbWindowHandle,
+        };
+
+        use super::super::{SurfaceCompat, surface_window_handle, xcb_to_xlib_handles};
+
+        #[test]
+        fn converts_xcb_handles_to_xlib_preserving_screen_window_and_visual() {
+            let display = RawDisplayHandle::Xcb(XcbDisplayHandle::new(None, 2));
+            let mut window = XcbWindowHandle::new(NonZeroU32::new(0x1234_5678).unwrap());
+            window.visual_id = NonZeroU32::new(0x21);
+            let raw_window = RawWindowHandle::Xcb(window);
+
+            let (screen, converted) =
+                xcb_to_xlib_handles(Some(display), raw_window).expect("xcb handles convert");
+            assert_eq!(screen, 2);
+            match converted {
+                RawWindowHandle::Xlib(xlib) => {
+                    assert_eq!(xlib.window, c_ulong::from(0x1234_5678u32));
+                    assert_eq!(xlib.visual_id, c_ulong::from(0x21u32));
+                }
+                other => panic!("expected Xlib window handle, got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn ignores_non_xcb_display_handles() {
+            let display = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(
+                std::ptr::NonNull::dangling(),
+            ));
+            let window = RawWindowHandle::Xcb(XcbWindowHandle::new(NonZeroU32::new(1).unwrap()));
+            assert!(xcb_to_xlib_handles(Some(display), window).is_none());
+            assert!(xcb_to_xlib_handles(None, window).is_none());
+        }
+
+        #[test]
+        fn surface_window_handle_only_rewrites_when_xlib_gl_fallback_is_active() {
+            let window = RawWindowHandle::Xcb(XcbWindowHandle::new(NonZeroU32::new(42).unwrap()));
+            assert_eq!(
+                surface_window_handle(SurfaceCompat::default(), window),
+                window
+            );
+            assert!(matches!(
+                surface_window_handle(
+                    SurfaceCompat {
+                        xlib_gl_surface: true
+                    },
+                    window
+                ),
+                RawWindowHandle::Xlib(xlib) if xlib.window == c_ulong::from(42u32)
+            ));
+        }
     }
 }

@@ -17,6 +17,7 @@ default = []
 bench-support = ["gpui/bench-support", "dep:image"]
 font-kit = ["dep:font-kit"]
 test-support = ["gpui/test-support", "dep:image"]
+x11-egl-compat = []
 
 [dependencies]
 gpui.workspace = true

@@ -25,7 +25,9 @@ test-support = ["gpui/test-support", "gpui_macos/test-support", "gpui_windows/te
 screen-capture = ["gpui/screen-capture", "gpui_macos/screen-capture", "gpui_windows/screen-capture", "gpui_linux/screen-capture"]
 runtime_shaders = ["gpui_macos/runtime_shaders", "gpui_ios/runtime_shaders"]
 wayland = ["gpui_linux/wayland"]
+win7 = ["gpui_windows/win7"]
 x11 = ["gpui_linux/x11"]
+x11-egl-compat = ["gpui_linux/x11-egl-compat", "gpui_wgpu?/x11-egl-compat"]
 
 [[bench]]
 name = "atlas_upload"

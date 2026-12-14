@@ -7,9 +7,9 @@ use windows::Win32::{
     Graphics::{Direct3D11::ID3D11Device, DirectWrite::*, Dxgi::*},
 };
 
-#[cfg(target_vendor = "win7")]
+#[cfg(all(feature = "win7", target_vendor = "win7"))]
 pub(crate) type DxgiFactory = IDXGIFactory2;
-#[cfg(not(target_vendor = "win7"))]
+#[cfg(not(all(feature = "win7", target_vendor = "win7")))]
 pub(crate) type DxgiFactory = IDXGIFactory6;
 
 use crate::{
@@ -19,10 +19,10 @@ use crate::{
 };
 
 pub(crate) fn text_system() -> Result<Arc<dyn PlatformTextSystem>> {
-    #[cfg(target_vendor = "win7")]
+    #[cfg(all(feature = "win7", target_vendor = "win7"))]
     return Ok(Arc::new(gpui_wgpu::CosmicTextSystem::new("Segoe UI")));
 
-    #[cfg(not(target_vendor = "win7"))]
+    #[cfg(not(all(feature = "win7", target_vendor = "win7")))]
     return Ok(Arc::new(
         crate::direct_write::DirectWriteTextSystem::new()
             .context("Error creating DirectWriteTextSystem")?,
@@ -30,13 +30,13 @@ pub(crate) fn text_system() -> Result<Arc<dyn PlatformTextSystem>> {
 }
 
 pub(crate) fn disable_direct_composition() -> bool {
-    cfg!(target_vendor = "win7")
+    cfg!(all(feature = "win7", target_vendor = "win7"))
         || std::env::var(DISABLE_DIRECT_COMPOSITION)
             .is_ok_and(|value| value == "true" || value == "1")
 }
 
 pub(crate) fn create_dxgi_factory(flags: DXGI_CREATE_FACTORY_FLAGS) -> Result<DxgiFactory> {
-    #[cfg(target_vendor = "win7")]
+    #[cfg(all(feature = "win7", target_vendor = "win7"))]
     {
         let _ = flags;
         // Windows 7 SP1 with the Platform Update exposes IDXGIFactory2 but not CreateDXGIFactory2.
@@ -46,7 +46,7 @@ pub(crate) fn create_dxgi_factory(flags: DXGI_CREATE_FACTORY_FLAGS) -> Result<Dx
             .cast()
             .context("Windows 7 requires the Platform Update (KB2670838)")?)
     }
-    #[cfg(not(target_vendor = "win7"))]
+    #[cfg(not(all(feature = "win7", target_vendor = "win7")))]
     {
         Ok(unsafe { CreateDXGIFactory2(flags)? })
     }
@@ -58,7 +58,7 @@ pub(crate) fn create_window_swap_chain(
     hwnd: HWND,
     mut desc: DXGI_SWAP_CHAIN_DESC1,
 ) -> Result<IDXGISwapChain1> {
-    if cfg!(target_vendor = "win7") {
+    if cfg!(all(feature = "win7", target_vendor = "win7")) {
         desc.Scaling = DXGI_SCALING_STRETCH;
         desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
         desc.BufferCount = 1;
@@ -91,7 +91,7 @@ pub(crate) struct OptionalDirectManipulation(Option<DirectManipulationHandler>);
 
 impl OptionalDirectManipulation {
     pub(crate) fn new(hwnd: HWND, scale_factor: f32, request: Arc<FrameRequest>) -> Result<Self> {
-        if cfg!(target_vendor = "win7") {
+        if cfg!(all(feature = "win7", target_vendor = "win7")) {
             return Ok(Self(None));
         }
         Ok(Self(Some(DirectManipulationHandler::new(
@@ -138,16 +138,16 @@ pub(crate) fn get_graphics_adapter(
     debug_layer: bool,
 ) -> Result<GraphicsAdapter> {
     let hardware = crate::directx_devices::get_adapter(factory, debug_layer);
-    #[cfg(target_vendor = "win7")]
+    #[cfg(all(feature = "win7", target_vendor = "win7"))]
     return hardware.or_else(|err| {
         log::warn!("Direct3D hardware adapter unavailable: {err:#}. Trying WARP.");
         create_software_device()
     });
-    #[cfg(not(target_vendor = "win7"))]
+    #[cfg(not(all(feature = "win7", target_vendor = "win7")))]
     return hardware;
 }
 
-#[cfg(target_vendor = "win7")]
+#[cfg(all(feature = "win7", target_vendor = "win7"))]
 fn create_software_device() -> Result<GraphicsAdapter> {
     use windows::{
         Win32::{
@@ -190,7 +190,7 @@ fn create_software_device() -> Result<GraphicsAdapter> {
 
 #[inline]
 pub(crate) fn check_debug_layer_available() -> bool {
-    #[cfg(all(debug_assertions, not(target_vendor = "win7")))]
+    #[cfg(all(debug_assertions, not(all(feature = "win7", target_vendor = "win7"))))]
     {
         use gpui_util::ResultExt;
         use windows::Win32::Graphics::Dxgi::{DXGIGetDebugInterface1, IDXGIInfoQueue};
@@ -199,14 +199,14 @@ pub(crate) fn check_debug_layer_available() -> bool {
             .log_err()
             .is_some()
     }
-    #[cfg(any(not(debug_assertions), target_vendor = "win7"))]
+    #[cfg(any(not(debug_assertions), all(feature = "win7", target_vendor = "win7")))]
     {
         false
     }
 }
 
 pub(crate) fn resize_buffer_count(default: usize) -> u32 {
-    if cfg!(target_vendor = "win7") {
+    if cfg!(all(feature = "win7", target_vendor = "win7")) {
         0
     } else {
         default as u32
