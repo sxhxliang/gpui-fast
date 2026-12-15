@@ -532,7 +532,12 @@ impl PrimitiveKind {
             Self::MonochromeSprite => Self::Underline,
             Self::SubpixelSprite => Self::MonochromeSprite,
             Self::PolychromeSprite => Self::SubpixelSprite,
-            kind => kind,
+            kind @ (Self::Shadow
+            | Self::Quad
+            | Self::Path
+            | Self::Underline
+            | Self::Surface
+            | Self::NativeView) => kind,
         }
     }
 }
@@ -594,7 +599,13 @@ impl Primitive {
         match self {
             Primitive::MonochromeSprite(sprite) => sprite.transformation,
             Primitive::SubpixelSprite(sprite) => sprite.transformation,
-            _ => TransformationMatrix::unit(),
+            Primitive::Shadow(_)
+            | Primitive::Quad(_)
+            | Primitive::Path(_)
+            | Primitive::Underline(_)
+            | Primitive::PolychromeSprite(_)
+            | Primitive::Surface(_)
+            | Primitive::NativeView(_) => TransformationMatrix::unit(),
         }
     }
 
@@ -950,7 +961,10 @@ impl From<Quad> for Primitive {
 #[expect(missing_docs)]
 pub struct Underline {
     pub order: DrawOrder,
-    pub pad: u32, // align to 8 bytes
+    /// The requested thickness in device pixels, before `thickness` is rounded to whole device
+    /// pixels. A wavy underline's period and amplitude scale with it, so the wave keeps its
+    /// logical size at every scale factor.
+    pub wave_thickness: ScaledPixels,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
@@ -1432,7 +1446,7 @@ mod tests {
     fn underline(x: f32) -> Underline {
         Underline {
             order: 0,
-            pad: 0,
+            wave_thickness: ScaledPixels(1.),
             bounds: square(x),
             content_mask: ContentMask { bounds: square(x) },
             color: Hsla::default(),
