@@ -169,7 +169,7 @@ impl WindowsWindowState {
         let click_state = ClickState::new();
         let nc_button_pressed = None;
 
-        let fast_frame_request = crate::fast::frame_schedule::new_request(&draw_coordinator);
+        let fast_frame_request = crate::fast::frame_schedule::new_request(hwnd, &draw_coordinator);
         let direct_manipulation = crate::fast::windows_compat::OptionalDirectManipulation::new(
             hwnd,
             scale_factor,
@@ -1051,6 +1051,7 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn on_visibility_change(&self, callback: Box<dyn FnMut(WindowVisibility)>) {
+        let callback = crate::fast::frame_schedule::on_visibility_change(self, callback);
         self.inner
             .state
             .last_visibility
