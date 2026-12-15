@@ -71,49 +71,16 @@ pub(crate) fn compile(scene: &mut Scene) {
                 }
             }
             PaintOperation::FastRoundedClip(ClipOperation::End) => {
-                let shape = shapes.pop().expect("balanced rounded clips");
-                if redundant.pop().expect("rounded clip ownership") {
-                    continue;
-                }
-                let mut child = stack.pop().expect("rounded clip scene");
-                let slot = slots.pop().expect("rounded clip tree");
-                trees.put(Some(slot), mem::take(&mut child.primitive_bounds));
-                if child.is_empty() {
-                    continue;
-                }
-                child.layers.frames.push(geometry(shape));
-                child.finish();
-                let parent = stack.last_mut().expect("parent rounded clip scene");
-                let key = LayerKey(0x0100_0000 + parent.layers.frames.len() as u32);
-                parent.layers.frames.push(LayerFrame {
-                    key,
-                    generation: 0,
-                    background: Rgba::default(),
-                    tile_size: 0,
-                    content: LayerContent::from(child),
-                    dirty_tiles: Vec::new(),
-                });
-                parent.insert_primitive(PolychromeSprite {
-                    order: 0,
-                    pad: 0,
-                    grayscale: false.into(),
-                    opacity: 1.,
-                    bounds: shape.bounds,
-                    content_mask: ContentMask {
-                        bounds: shape.bounds,
-                    },
-                    corner_radii: shape.radii.map(|radius| radius.width),
-                    tile: AtlasTile {
-                        texture_id: AtlasTextureId {
-                            index: CLIP_TEXTURE_BASE + key.0 - 0x0100_0000,
-                            kind: AtlasTextureKind::Polychrome,
-                        },
-                        tile_id: TileId(0),
-                        padding: 0,
-                        bounds: Default::default(),
-                    },
-                });
+                close_group(
+                    &mut stack,
+                    &mut shapes,
+                    &mut redundant,
+                    &mut slots,
+                    &mut trees,
+                );
             }
+            #[cfg(feature = "native-glass")]
+            PaintOperation::FastNativeGlass(_) => break,
             PaintOperation::Primitive(crate::Primitive::NativeView(view)) => {
                 // AppKit hosts one occurrence of each view. Keep its first paint
                 // across sibling clip groups as well as within any one scene.
@@ -131,6 +98,20 @@ pub(crate) fn compile(scene: &mut Scene) {
                 .insert_primitive(primitive.clone()),
             PaintOperation::StartLayer(bounds) => stack.last_mut().unwrap().push_layer(*bounds),
             PaintOperation::EndLayer => stack.last_mut().unwrap().pop_layer(),
+        }
+    }
+    // A native boundary ends this drawable surface. The foreground inherits
+    // its open clips; close the background's scopes before compiling it.
+    #[cfg(feature = "native-glass")]
+    if scene.native_glass.is_some() {
+        while !shapes.is_empty() {
+            close_group(
+                &mut stack,
+                &mut shapes,
+                &mut redundant,
+                &mut slots,
+                &mut trees,
+            );
         }
     }
     assert!(
@@ -171,6 +152,11 @@ pub(crate) fn compile(scene: &mut Scene) {
     }
     compiled.fast_rounded_clip.compiled = true;
     compiled.sort_scratch = mem::take(&mut scene.sort_scratch);
+    #[cfg(feature = "native-glass")]
+    {
+        compiled.native_glass = scene.native_glass.take();
+        compiled.native_foreground = scene.native_foreground.take();
+    }
     *scene = compiled;
 }
 
@@ -239,4 +225,55 @@ fn geometry(shape: Shape) -> LayerFrame {
         content: Scene::default().into(),
         dirty_tiles: Vec::new(),
     }
+}
+
+fn close_group(
+    stack: &mut Vec<Scene>,
+    shapes: &mut Vec<Shape>,
+    redundant: &mut Vec<bool>,
+    slots: &mut Vec<usize>,
+    trees: &mut ClipTrees,
+) {
+    let shape = shapes.pop().expect("balanced rounded clips");
+    if redundant.pop().expect("rounded clip ownership") {
+        return;
+    }
+    let mut child = stack.pop().expect("rounded clip scene");
+    let slot = slots.pop().expect("rounded clip tree");
+    trees.put(Some(slot), mem::take(&mut child.primitive_bounds));
+    if child.is_empty() {
+        return;
+    }
+    child.layers.frames.push(geometry(shape));
+    child.finish();
+    let parent = stack.last_mut().expect("parent rounded clip scene");
+    let key = LayerKey(0x0100_0000 + parent.layers.frames.len() as u32);
+    parent.layers.frames.push(LayerFrame {
+        key,
+        generation: 0,
+        background: Rgba::default(),
+        tile_size: 0,
+        content: LayerContent::from(child),
+        dirty_tiles: Vec::new(),
+    });
+    parent.insert_primitive(PolychromeSprite {
+        order: 0,
+        pad: 0,
+        grayscale: false.into(),
+        opacity: 1.,
+        bounds: shape.bounds,
+        content_mask: ContentMask {
+            bounds: shape.bounds,
+        },
+        corner_radii: shape.radii.map(|radius| radius.width),
+        tile: AtlasTile {
+            texture_id: AtlasTextureId {
+                index: CLIP_TEXTURE_BASE + key.0 - 0x0100_0000,
+                kind: AtlasTextureKind::Polychrome,
+            },
+            tile_id: TileId(0),
+            padding: 0,
+            bounds: Default::default(),
+        },
+    });
 }

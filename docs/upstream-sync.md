@@ -120,6 +120,20 @@ release, raise both together.
    the line. Unlike zed#59413, emoji are painted untransformed: that needs a
    transformation on every polychrome sprite (images too) and changes to the
    polychrome shaders, which differ from upstream's here.
+
+   Native glass composition is available through the opt-in `native-glass`
+   Cargo feature. `gpui_platform/native-glass` enables the GPUI core and
+   macOS backend features; `gpui_macos/native-glass` provides the same
+   support when using the backend directly. With the feature enabled,
+   GPUI's public API includes `NativeGlass`,
+   `Scene::begin_native_glass`, `Scene::native_glass`,
+   `Scene::native_foreground`, and `Window::paint_native_glass`. Each paint
+   boundary splits a scene into background and foreground scenes.
+   `gpui_macos` composites a native material between their Metal surfaces.
+   `MetalRenderer::new_foreground_layer` and `draw_foreground` reuse the
+   renderer's device, atlas and command queue while preserving the
+   background layer state. The implementation lives in
+   `fast::native_glass` in `gpui`, `gpui_apple` and `gpui_macos`.
 6. **New files only inside `fast/`, or in our own crates** such as
    `crates/gpui_perf` (benchmarks, examples and the frame-measuring app).
    Documentation goes in `docs/`.
@@ -194,6 +208,16 @@ The check cannot see a change to what upstream's public types offer, so the
 few places where gpui-fast's differs from upstream's are listed here. Each is
 forced by what `fast/` keeps; anything not listed here is upstream's API
 unchanged, and a new entry needs as good a reason.
+
+- Native glass composition, described in rule 5, records material boundaries
+  in `Scene` and preserves them through retained replay, rounded clipping
+  and scroll-layer placement. `Window::paint_native_glass` is inert on
+  non-macOS platforms. The `native-glass` feature is disabled by default;
+  without it, the glass API, scene state and macOS overlays are not compiled.
+
+- `Window::activate_accessibility_for_test` is available only with
+  `test-support` (or in tests), allowing headless windows to activate the
+  accessibility tree without a platform accessibility adapter.
 
 - `gpui` exports `app_is_borrowed` (`#[doc(hidden)]`), for `gpui_windows`:
   synchronous OS calls that pump the message queue while the app is

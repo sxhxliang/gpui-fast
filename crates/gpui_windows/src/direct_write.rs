@@ -24,12 +24,12 @@ use windows_numerics::Vector2;
 use gpui::*;
 
 pub(crate) struct FontRenderingParams {
-    gamma_ratios: [f32; 4],
-    grayscale_enhanced_contrast: f32,
+    pub(crate) gamma_ratios: [f32; 4],
+    pub(crate) grayscale_enhanced_contrast: f32,
     #[cfg(feature = "d3d11")]
-    subpixel_enhanced_contrast: f32,
+    pub(crate) subpixel_enhanced_contrast: f32,
     #[cfg(feature = "d3d11")]
-    is_bgr: bool,
+    pub(crate) is_bgr: bool,
 }
 
 #[cfg(feature = "d3d11")]
@@ -53,19 +53,7 @@ impl From<&FontRenderingParams> for gpui_d3d11::FontRenderingParams {
 /// Returns the process-wide snapshot of DirectWrite's default rendering parameters.
 pub(crate) fn system_font_rendering_params() -> &'static FontRenderingParams {
     static PARAMS: OnceLock<FontRenderingParams> = OnceLock::new();
-    PARAMS.get_or_init(|| unsafe {
-        let factory: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
-        let params: IDWriteRenderingParams1 =
-            factory.CreateRenderingParams().unwrap().cast().unwrap();
-        FontRenderingParams {
-            gamma_ratios: gpui::get_gamma_correction_ratios(params.GetGamma()),
-            grayscale_enhanced_contrast: params.GetGrayscaleEnhancedContrast(),
-            #[cfg(feature = "d3d11")]
-            subpixel_enhanced_contrast: params.GetEnhancedContrast(),
-            #[cfg(feature = "d3d11")]
-            is_bgr: params.GetPixelGeometry() == DWRITE_PIXEL_GEOMETRY_BGR,
-        }
-    })
+    PARAMS.get_or_init(crate::fast::windows_compat::font_rendering_params)
 }
 
 #[derive(Debug)]

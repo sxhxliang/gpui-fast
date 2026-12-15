@@ -672,6 +672,8 @@ pub(crate) struct MacWindowState {
     cursor_visible: Arc<AtomicBool>,
     pub(crate) frame_source: FrameSource,
     pub(crate) renderer: renderer::Renderer,
+    #[cfg(feature = "native-glass")]
+    pub(crate) fast_native_glass: crate::fast::native_glass::NativeGlassOverlays,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     pub(crate) event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
     activate_callback: Option<Box<dyn FnMut(bool)>>,
@@ -1195,6 +1197,8 @@ impl MacWindow {
                     cursor_visible,
                     frame_source,
                     renderer,
+                    #[cfg(feature = "native-glass")]
+                    fast_native_glass: crate::fast::native_glass::NativeGlassOverlays::default(),
                     request_frame_callback: None,
                     event_callback: None,
                     activate_callback: None,
@@ -1481,6 +1485,8 @@ impl Drop for MacWindow {
         // the adapter here so the native view, its `CAMetalLayer` and the
         // renderer's command queue are actually released with the window.
         drop(this.accesskit_adapter.take());
+        #[cfg(feature = "native-glass")]
+        crate::fast::native_glass::NativeGlassOverlays::clear(&mut this.fast_native_glass);
         this.renderer.destroy();
         let window = this.native_window;
         let sheet_parent = this.sheet_parent.take();
@@ -2266,6 +2272,8 @@ impl PlatformWindow for MacWindow {
         native_views::scene_drawn(&mut this, scene);
         crate::fast::anchored_popup::drawn(&this);
         this.renderer.draw(scene);
+        #[cfg(feature = "native-glass")]
+        crate::fast::native_glass::draw(&mut this, scene);
         crate::fast::missed_present::after_draw(&this, self.2.as_ref());
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);

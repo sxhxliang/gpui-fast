@@ -26,4 +26,6 @@ pub(crate) mod pointer_exit;
 pub(crate) mod popup_host;
 pub(crate) mod synthetic_italic;
 pub(crate) mod teardown;
+pub(crate) mod window_frame;
+pub(crate) mod windows_compat;
 pub(crate) mod winrt_factory;

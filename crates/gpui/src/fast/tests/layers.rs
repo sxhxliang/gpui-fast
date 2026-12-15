@@ -229,6 +229,10 @@ fn content_in_parts_draws_each_tile_as_one_scene_does() {
             PaintOperation::FastRoundedClip(clip) => {
                 crate::fast::rounded_clip::record(&mut whole, *clip)
             }
+            #[cfg(feature = "native-glass")]
+            PaintOperation::FastNativeGlass(paint) => {
+                crate::fast::native_glass::begin(&mut whole, *paint)
+            }
         }
     }
     whole.finish();
@@ -244,6 +248,8 @@ fn content_in_parts_draws_each_tile_as_one_scene_does() {
                 PaintOperation::StartLayer(bounds) => PaintOperation::StartLayer(*bounds),
                 PaintOperation::EndLayer => PaintOperation::EndLayer,
                 PaintOperation::FastRoundedClip(clip) => PaintOperation::FastRoundedClip(*clip),
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(paint) => PaintOperation::FastNativeGlass(*paint),
             })
             .collect();
         LayerPart {

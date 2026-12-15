@@ -481,6 +481,10 @@ impl Scene {
     /// so `len() == 0` is not equivalent to having no visible primitives.
     /// Transparent input regions are prepared separately from this scene.
     pub fn is_empty(&self) -> bool {
+        #[cfg(feature = "native-glass")]
+        if self.native_glass.is_some() {
+            return false;
+        }
         self.shadows.is_empty()
             && self.quads.is_empty()
             && self.paths.is_empty()
@@ -520,6 +524,8 @@ impl Scene {
                     );
                 }
                 PaintOperation::Primitive(_) => {}
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(_) => {}
                 PaintOperation::FastRoundedClip(clip) => {
                     crate::fast::rounded_clip::track(*clip, &mut active_clips)?
                 }
@@ -539,6 +545,10 @@ impl Scene {
         for operation in operations {
             match operation {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(paint) => {
+                    crate::fast::native_glass::begin(self, *paint)
+                }
                 PaintOperation::StartLayer(bounds) => {
                     active_layers.push(*bounds);
                     self.push_layer(*bounds);

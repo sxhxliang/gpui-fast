@@ -25,3 +25,4 @@ pub(crate) mod synthetic_italic;
 pub(crate) mod vertex_storage_probe;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod wgpu_context;
+pub(crate) mod x11_egl;

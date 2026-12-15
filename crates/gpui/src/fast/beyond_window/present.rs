@@ -222,6 +222,8 @@ fn moved_copy(
                     anyhow::ensure!(layers.pop().is_some(), "a layer closed that is not open")
                 }
                 PaintOperation::Primitive(_) => {}
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(_) => {}
                 PaintOperation::FastRoundedClip(clip) => rounded_clip::track(*clip, &mut clips)?,
             }
         }
@@ -258,6 +260,10 @@ fn moved_copy(
                 PaintOperation::FastRoundedClip(clip) => {
                     rounded_clip::track(*clip, &mut clips)?;
                     rounded_clip::record(target, clip.translated(delta));
+                }
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(glass) => {
+                    crate::fast::native_glass::begin(target, glass.translated(delta));
                 }
             }
         }
@@ -460,6 +466,8 @@ mod tests {
                     "clip"
                 }
                 PaintOperation::FastRoundedClip(ClipOperation::End) => "end clip",
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(_) => "native glass",
             })
             .collect();
         assert_eq!(

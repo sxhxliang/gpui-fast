@@ -130,9 +130,9 @@ pub struct MetalRenderer {
     pub(crate) is_unified_memory: bool,
     presents_with_transaction: bool,
     /// For headless rendering, tracks whether output should be opaque
-    opaque: bool,
+    pub(crate) opaque: bool,
     /// Whether the last scene drawn to the layer let native views show through it.
-    shows_native_views: bool,
+    pub(crate) shows_native_views: bool,
     pub(crate) fast_layers: crate::fast::layers::TileCache,
     pub(crate) fast_missed_present: crate::fast::missed_present::MissedPresent,
     pub(crate) command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,

@@ -19,6 +19,7 @@ pub(crate) mod opaque_tiles;
 pub(crate) mod partial;
 pub mod popup_surface;
 pub(crate) mod rounded_clip;
+pub(crate) mod windows_compat;
 
 /// The D3D11 device of a session, for the window side's device-removal wake
 /// (`gpui_windows::fast::frame_schedule`).

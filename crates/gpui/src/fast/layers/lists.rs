@@ -1650,6 +1650,10 @@ fn drawn_alike(a: &Row, b: &Row) -> bool {
                     size: bounds.size,
                 }),
                 PaintOperation::EndLayer => PaintOperation::EndLayer,
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(paint) => {
+                    PaintOperation::FastNativeGlass(paint.translated(to_row))
+                }
                 PaintOperation::FastRoundedClip(clip) => {
                     PaintOperation::FastRoundedClip(clip.translated(to_row))
                 }
@@ -2861,6 +2865,8 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
                 PaintOperation::Primitive(primitive) => move_primitive(primitive, to_content),
                 PaintOperation::StartLayer(bounds) => bounds.origin = bounds.origin + to_content,
                 PaintOperation::EndLayer => {}
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(paint) => *paint = paint.translated(to_content),
                 PaintOperation::FastRoundedClip(clip) => *clip = clip.translated(to_content),
             }
         }

@@ -42,6 +42,15 @@ pub(crate) fn got_drawable(missed: &MissedPresent) {
     missed.0.set(false);
 }
 
+/// Preserves a prior missed present (e.g. from the background surface) after a
+/// secondary pass such as native-glass foreground drawing finishes.
+#[cfg(feature = "native-glass")]
+pub(crate) fn merge_prior(missed: &MissedPresent, prior: bool) {
+    if prior {
+        missed.0.set(true);
+    }
+}
+
 impl MetalRenderer {
     /// Whether the last present got no drawable, so the latest frame has yet
     /// to reach the screen. Stays set until a later present gets a drawable.

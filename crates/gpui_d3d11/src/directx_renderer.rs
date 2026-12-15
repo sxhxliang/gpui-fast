@@ -52,8 +52,7 @@ use windows::{
                 },
                 DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
                 DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter1, IDXGIDevice, IDXGIFactory6,
-                IDXGISwapChain1,
+                DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter1, IDXGIDevice, IDXGISwapChain1,
             },
         },
     },
@@ -98,7 +97,7 @@ pub struct D3D11Renderer {
 #[derive(Clone)]
 pub(crate) struct DirectXRendererDevices {
     pub(crate) adapter: IDXGIAdapter1,
-    pub(crate) dxgi_factory: IDXGIFactory6,
+    pub(crate) dxgi_factory: crate::fast::windows_compat::DxgiFactory,
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
     pub(crate) device_context1: Option<ID3D11DeviceContext1>,
@@ -673,7 +672,7 @@ impl D3D11Renderer {
             resources
                 .swap_chain
                 .ResizeBuffers(
-                    BUFFER_COUNT as u32,
+                    crate::fast::windows_compat::resize_buffer_count(BUFFER_COUNT),
                     width,
                     height,
                     RENDER_TARGET_FORMAT,
@@ -1413,7 +1412,7 @@ fn get_comp_device(dxgi_device: &IDXGIDevice) -> Result<IDCompositionDevice> {
 }
 
 pub(crate) fn create_swap_chain_for_composition(
-    dxgi_factory: &IDXGIFactory6,
+    dxgi_factory: &crate::fast::windows_compat::DxgiFactory,
     device: &ID3D11Device,
     width: u32,
     height: u32,
@@ -1439,7 +1438,7 @@ pub(crate) fn create_swap_chain_for_composition(
 }
 
 fn create_swap_chain(
-    dxgi_factory: &IDXGIFactory6,
+    dxgi_factory: &crate::fast::windows_compat::DxgiFactory,
     device: &ID3D11Device,
     hwnd: HWND,
     width: u32,
@@ -1464,7 +1463,7 @@ fn create_swap_chain(
         Flags: 0,
     };
     let swap_chain =
-        unsafe { dxgi_factory.CreateSwapChainForHwnd(device, hwnd, &desc, None, None) }?;
+        crate::fast::windows_compat::create_window_swap_chain(dxgi_factory, device, hwnd, desc)?;
     unsafe { dxgi_factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) }?;
     Ok(swap_chain)
 }

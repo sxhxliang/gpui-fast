@@ -38,7 +38,7 @@ impl PaddedBool32 {
     }
 }
 
-struct Layer {
+pub(crate) struct Layer {
     primitives: SmallVec<[Range<usize>; 1]>,
     bounds: Bounds<ScaledPixels>,
     max_kind: PrimitiveKind,
@@ -53,8 +53,8 @@ struct Layer {
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     pub(crate) primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<usize>,
-    pending_layers: VecDeque<Layer>,
+    pub(crate) layer_stack: Vec<usize>,
+    pub(crate) pending_layers: VecDeque<Layer>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<PaintedPath>,
@@ -64,17 +64,23 @@ pub struct Scene {
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
-    animations: Vec<SpriteAnimation>,
+    pub(crate) animations: Vec<SpriteAnimation>,
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
     pub(crate) fast_quad_pieces: Option<smallvec::SmallVec<[Quad; 5]>>,
     pub layers: crate::fast::layers::scene::SceneLayers,
+    #[cfg(feature = "native-glass")]
+    pub native_glass: Option<crate::fast::native_glass::NativeGlass>,
+    #[cfg(feature = "native-glass")]
+    pub native_foreground: Option<Box<Scene>>,
     pub(crate) fast_popups: crate::fast::beyond_window::bands::ScenePopups,
 }
 
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
+        #[cfg(feature = "native-glass")]
+        crate::fast::native_glass::clear(self);
         crate::fast::rounded_clip::clear(self);
         self.paint_operations.clear();
         self.primitive_bounds.clear();
@@ -101,6 +107,10 @@ impl Scene {
         mut sprite: MonochromeSprite,
         mut animation: SpriteAnimation,
     ) {
+        #[cfg(feature = "native-glass")]
+        if crate::fast::native_glass::insert_animated_sprite(self, sprite, animation) {
+            return;
+        }
         sprite.animation = SpriteAnimationId(self.animations.len() as u32);
         animation.base_color = sprite.color;
         if self.try_insert_primitive(sprite.into()) {
@@ -112,7 +122,8 @@ impl Scene {
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.
     pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
-        self.animations
+        let interval = self
+            .animations
             .iter()
             .map(|animation| {
                 animation
@@ -120,7 +131,11 @@ impl Scene {
                     .min_frame_interval()
                     .unwrap_or_default()
             })
-            .min()
+            .min();
+        #[cfg(feature = "native-glass")]
+        return crate::fast::native_glass::animation_frame_interval(self, interval);
+        #[cfg(not(feature = "native-glass"))]
+        interval
     }
 
     /// Moves every animated sprite to its pose at `elapsed` time on the app's
@@ -134,6 +149,8 @@ impl Scene {
             sprite.transformation = pose.into_matrix(animation.center, animation.scale_factor);
             sprite.color = animation.base_color.opacity(pose.alpha_factor());
         }
+        #[cfg(feature = "native-glass")]
+        crate::fast::native_glass::advance_animations(self, elapsed);
     }
 
     pub fn len(&self) -> usize {
@@ -141,6 +158,10 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
+        #[cfg(feature = "native-glass")]
+        if crate::fast::native_glass::push_layer(self, bounds) {
+            return;
+        }
         self.layer_stack.push(self.pending_layers.len());
         self.pending_layers.push_back(Layer {
             primitives: SmallVec::new(),
@@ -154,6 +175,9 @@ impl Scene {
     }
 
     pub fn pop_layer(&mut self) {
+        #[cfg(feature = "native-glass")]
+        crate::fast::native_glass::pop_layer(self);
+        #[cfg(not(feature = "native-glass"))]
         self.layer_stack.pop();
         if self.layer_stack.is_empty() {
             while let Some(layer) = self.pending_layers.pop_front() {
@@ -163,7 +187,7 @@ impl Scene {
         self.paint_operations.push(PaintOperation::EndLayer);
     }
 
-    fn insert_layer(&mut self, layer: Layer) {
+    pub(crate) fn insert_layer(&mut self, layer: Layer) {
         if layer.primitives.is_empty() {
             return;
         }
@@ -233,6 +257,10 @@ impl Scene {
         let Some(primitive) = crate::fast::scene::quad_piece(self, primitive.into()) else {
             return;
         };
+        #[cfg(feature = "native-glass")]
+        if crate::fast::native_glass::insert_primitive(self, &primitive) {
+            return;
+        }
         self.try_insert_primitive(primitive);
     }
 
@@ -367,6 +395,10 @@ impl Scene {
                 }
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
+                #[cfg(feature = "native-glass")]
+                PaintOperation::FastNativeGlass(fast_glass) => {
+                    crate::fast::native_glass::begin(self, *fast_glass)
+                }
                 PaintOperation::FastRoundedClip(fast_clip) => {
                     crate::fast::rounded_clip::record(self, *fast_clip)
                 }
@@ -376,6 +408,8 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
+        #[cfg(feature = "native-glass")]
+        crate::fast::native_glass::finish_foreground(self);
         debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
         crate::fast::scene::sort_in_drawing_order(self);
         self.native_views
@@ -504,6 +538,8 @@ impl PrimitiveKind {
 }
 
 pub(crate) enum PaintOperation {
+    #[cfg(feature = "native-glass")]
+    FastNativeGlass(crate::fast::native_glass::GlassPaint),
     Primitive(Primitive),
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
@@ -1108,7 +1144,7 @@ pub struct MonochromeSprite {
 /// instance layout unchanged on every backend; renderers ignore it.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(transparent)]
-pub struct SpriteAnimationId(u32);
+pub struct SpriteAnimationId(pub(crate) u32);
 
 impl SpriteAnimationId {
     /// No animation.
@@ -1129,7 +1165,7 @@ pub(crate) struct SpriteAnimation {
     center: Point<Pixels>,
     scale_factor: f32,
     base_color: Hsla,
-    sprite_index: usize,
+    pub(crate) sprite_index: usize,
 }
 
 impl SpriteAnimation {

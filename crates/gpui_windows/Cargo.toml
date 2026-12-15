@@ -18,6 +18,7 @@ default = ["gpui/default", "d3d11"]
 d3d11 = ["dep:gpui_d3d11"]
 test-support = ["gpui/test-support", "gpui_d3d11?/test-support"]
 screen-capture = ["gpui/screen-capture", "scap"]
+win7 = ["dep:gpui_wgpu", "gpui_d3d11?/win7"]
 
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -78,3 +79,6 @@ serde_json.workspace = true
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui_d3d11 = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(target_vendor = "win7")'.dependencies]
+gpui_wgpu = { workspace = true, optional = true }

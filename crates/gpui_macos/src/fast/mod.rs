@@ -12,5 +12,7 @@ pub(crate) mod composition;
 pub(crate) mod marked_text;
 pub(crate) mod menu;
 pub(crate) mod missed_present;
+#[cfg(feature = "native-glass")]
+pub(crate) mod native_glass;
 pub(crate) mod popup_host;
 pub(crate) mod restart;

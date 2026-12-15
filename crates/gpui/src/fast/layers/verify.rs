@@ -89,6 +89,10 @@ fn expand_layer(
                 size: bounds.size,
             }),
             PaintOperation::EndLayer => scratch.pop_layer(),
+            #[cfg(feature = "native-glass")]
+            PaintOperation::FastNativeGlass(_) => {
+                unreachable!("native glass content cannot be composited as scroll tiles")
+            }
             PaintOperation::FastRoundedClip(clip) => {
                 crate::fast::rounded_clip::record(&mut scratch, clip.translated(translation))
             }

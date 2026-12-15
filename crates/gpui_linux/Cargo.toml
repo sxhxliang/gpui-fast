@@ -15,6 +15,7 @@ doctest = false
 [features]
 default = ["wayland", "x11"]
 test-support = ["gpui/test-support"]
+x11-egl-compat = ["gpui_wgpu?/x11-egl-compat"]
 wayland = [
     "dep:accesskit_unix",
     "gpui_wgpu",

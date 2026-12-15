@@ -16,9 +16,12 @@
 //! `FactoryCache` entries and recommends keeping a process-lifetime MTA via
 //! `CoIncrementMTAUsage`.
 
+#[cfg(not(all(feature = "win7", target_vendor = "win7")))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(all(feature = "win7", target_vendor = "win7")))]
 use parking_lot::Mutex;
+#[cfg(not(all(feature = "win7", target_vendor = "win7")))]
 use windows::Win32::System::Com::CoIncrementMTAUsage;
 
 /// Keeps the process-wide COM MTA alive so `OleUninitialize` on a STA thread
@@ -30,25 +33,28 @@ use windows::Win32::System::Com::CoIncrementMTAUsage;
 /// fails, logs a warning and leaves `PINNED` unset so startup can continue and
 /// a later platform creation can retry.
 pub(crate) fn keep_factories_loaded() {
-    static PINNED: AtomicBool = AtomicBool::new(false);
-    static LOCK: Mutex<()> = Mutex::new(());
+    #[cfg(not(all(feature = "win7", target_vendor = "win7")))]
+    {
+        static PINNED: AtomicBool = AtomicBool::new(false);
+        static LOCK: Mutex<()> = Mutex::new(());
 
-    if PINNED.load(Ordering::Acquire) {
-        return;
-    }
-    let _guard = LOCK.lock();
-    if PINNED.load(Ordering::Relaxed) {
-        return;
-    }
-    match unsafe { CoIncrementMTAUsage() } {
-        Ok(_) => PINNED.store(true, Ordering::Release),
-        Err(error) => {
-            log::warn!("unable to keep WinRT factories loaded: {error}");
+        if PINNED.load(Ordering::Acquire) {
+            return;
+        }
+        let _guard = LOCK.lock();
+        if PINNED.load(Ordering::Relaxed) {
+            return;
+        }
+        match unsafe { CoIncrementMTAUsage() } {
+            Ok(_) => PINNED.store(true, Ordering::Release),
+            Err(error) => {
+                log::warn!("unable to keep WinRT factories loaded: {error}");
+            }
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(all(feature = "win7", target_vendor = "win7"))))]
 mod tests {
     use std::process::Command;
 

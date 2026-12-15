@@ -187,6 +187,8 @@ impl Scene {
                     lines.push(format!("rounded clip {clip:?}"))
                 }
                 crate::PaintOperation::Primitive(..) => {}
+                #[cfg(feature = "native-glass")]
+                crate::PaintOperation::FastNativeGlass(..) => lines.push("native glass".into()),
             }
         }
         lines.extend(self.shadows.iter().map(|shadow| format!("{shadow:?}")));
@@ -569,7 +571,7 @@ pub(crate) fn quad_piece(
 /// next, which the tree replays. Inside a layer the pieces already share the
 /// layer's place, so they are inserted as they are.
 pub(crate) fn insert_quad_pieces(scene: &mut Scene, pieces: &[Quad]) {
-    if pieces.len() < 2 || !scene.fast_top_level() {
+    if pieces.len() < 2 || !top_level_scene(scene) {
         for piece in pieces {
             scene.insert_primitive(*piece);
         }
@@ -582,6 +584,15 @@ pub(crate) fn insert_quad_pieces(scene: &mut Scene, pieces: &[Quad]) {
     insert_bounded_pieces(scene, &pieces);
 }
 
+#[inline]
+fn top_level_scene(scene: &Scene) -> bool {
+    #[cfg(feature = "native-glass")]
+    if scene.native_foreground.is_some() {
+        return false;
+    }
+    scene.fast_top_level()
+}
+
 /// A quad's bounds clipped to its content mask (quads have no transformation),
 /// without building a `Primitive` around it.
 #[inline]
@@ -591,7 +602,7 @@ fn quad_clipped_bounds(quad: &Quad) -> crate::Bounds<crate::ScaledPixels> {
 
 /// [`insert_quad_pieces`] with each piece's clipped bounds worked out once.
 fn insert_bounded_pieces(scene: &mut Scene, pieces: &[(Quad, crate::Bounds<crate::ScaledPixels>)]) {
-    if pieces.len() < 2 || !scene.fast_top_level() {
+    if pieces.len() < 2 || !top_level_scene(scene) {
         for (piece, _) in pieces {
             scene.insert_primitive(*piece);
         }
@@ -661,6 +672,10 @@ pub(crate) fn replay_flat_layer(
     operations: &[crate::scene::PaintOperation],
 ) -> Option<usize> {
     use crate::scene::{PaintOperation, Primitive};
+    #[cfg(feature = "native-glass")]
+    if scene.native_foreground.is_some() {
+        return None;
+    }
     let PaintOperation::StartLayer(layer_bounds) = operations.first()? else {
         return None;
     };
@@ -687,6 +702,8 @@ pub(crate) fn replay_flat_layer(
                 break;
             }
             PaintOperation::StartLayer(_) | PaintOperation::FastRoundedClip(_) => return None,
+            #[cfg(feature = "native-glass")]
+            PaintOperation::FastNativeGlass(_) => return None,
         }
     }
     let end = end?;
