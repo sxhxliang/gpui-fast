@@ -404,6 +404,7 @@ impl WindowsWindowInner {
         unsafe {
             let _ = ShowWindow(self.hwnd, show);
         }
+        crate::fast::frame_schedule::FrameRequest::request(&self.state.fast_frame_request);
     }
 
     pub(crate) fn system_settings(&self) -> &WindowsSystemSettings {

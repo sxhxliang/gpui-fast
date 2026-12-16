@@ -321,6 +321,57 @@ fn force_gpu_reset() {
 }
 
 #[test]
+#[ignore = "interactive Windows desktop"]
+fn initially_hidden_window_redraws_after_being_shown() {
+    let renders = Arc::new(AtomicUsize::new(0));
+    let redrawn = Arc::new(AtomicBool::new(false));
+    let window_renders = renders.clone();
+    let window_redrawn = redrawn.clone();
+    Application::with_platform(Rc::new(crate::WindowsPlatform::new(false).unwrap())).run(
+        move |cx| {
+            cx.set_quit_mode(QuitMode::Explicit);
+            let view_renders = window_renders.clone();
+            let window = cx.open_window(
+                WindowOptions {
+                    show: false,
+                    ..Default::default()
+                },
+                move |_, cx| {
+                    cx.new(|_| View {
+                        renders: view_renders,
+                        value: false,
+                    })
+                },
+            );
+            cx.spawn(async move |cx| {
+                let window = window.await.unwrap();
+                pause(cx, 200).await;
+                window
+                    .update(cx, |_, window, _| window.activate_window())
+                    .unwrap();
+                pause(cx, 200).await;
+                let before = window_renders.load(Ordering::SeqCst);
+                window
+                    .update(cx, |view, _, cx| {
+                        view.value = true;
+                        cx.notify();
+                    })
+                    .unwrap();
+                pause(cx, 500).await;
+                window_redrawn
+                    .store(window_renders.load(Ordering::SeqCst) > before, Ordering::SeqCst);
+                window
+                    .update(cx, |_, window, _| window.remove_window())
+                    .unwrap();
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        },
+    );
+    assert!(redrawn.load(Ordering::SeqCst));
+}
+
+#[test]
 #[ignore = "interactive desktop; GPUI_NATIVE_CASE=recovery also requires GPUI_TEST_ALLOW_GPU_RESET=1"]
 fn interactive_frame_lifecycle() {
     let case = std::env::var("GPUI_NATIVE_CASE").unwrap_or_else(|_| "input_restore".into());

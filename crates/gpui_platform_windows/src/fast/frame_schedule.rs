@@ -153,7 +153,8 @@ pub(crate) fn frame_wake(coordinator: &DrawCoordinator) -> Arc<FrameWake> {
     coordinator.fast_frame_wake.clone()
 }
 
-/// Takes a window's pending request; the worker redraws only windows that asked for a frame.
+/// Takes a window's pending request before checking visibility. Skipping a hidden
+/// window must clear its pending bit so later requests can wake the worker again.
 pub(crate) fn take_request(hwnd: HWND, request: &FrameRequest) -> bool {
     #[cfg(test)]
     crate::fast::native_tests::before_frame_request(hwnd);

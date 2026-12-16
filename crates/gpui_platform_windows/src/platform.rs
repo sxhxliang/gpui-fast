@@ -503,6 +503,10 @@ impl WindowsPlatform {
                         break;
                     };
                     for hwnd in all_windows.read().iter() {
+                        let fast_frame_requested = crate::fast::frame_schedule::take_request(
+                            hwnd.as_raw(),
+                            &hwnd.fast_frame_request,
+                        );
                         let presentable = is_window_presentable(hwnd.as_raw());
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
                             unsafe {
@@ -523,10 +527,7 @@ impl WindowsPlatform {
                             hwnd.frame_signal.take();
                             continue;
                         }
-                        if !crate::fast::frame_schedule::take_request(
-                            hwnd.as_raw(),
-                            &hwnd.fast_frame_request,
-                        ) {
+                        if !fast_frame_requested {
                             continue;
                         }
                         if let Some(signal_at) = signal_at {
