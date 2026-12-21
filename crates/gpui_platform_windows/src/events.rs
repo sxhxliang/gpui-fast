@@ -109,6 +109,7 @@ impl WindowsWindowInner {
             WM_NCPAINT | WM_NCACTIVATE => {
                 crate::fast::window_frame::paint_message(handle, msg, wparam, self.hide_title_bar)
             }
+            WM_ERASEBKGND => crate::fast::frame_schedule::handle_erase_bkgnd(self),
             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change_msg(handle),
             WM_NCHITTEST => self.handle_hit_test_msg(handle, lparam),
@@ -1529,7 +1530,7 @@ impl WindowsWindowInner {
             return Some(0);
         };
         let mut request_frame = self.state.callbacks.request_frame.take()?;
-        crate::fast::frame_schedule::validate_current_paint(handle);
+        let fast_require_presentation = crate::fast::frame_schedule::begin_paint(self, handle);
         crate::fast::device_recovery::retry_resize(self);
         #[cfg(test)]
         crate::fast::native_tests::paint_started(handle);
@@ -1557,7 +1558,7 @@ impl WindowsWindowInner {
             |(at, source)| (Some(at), source),
         );
         request_frame(RequestFrameOptions {
-            require_presentation: false,
+            require_presentation: fast_require_presentation,
             force_render,
             signal_at,
             signal_source,

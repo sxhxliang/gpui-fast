@@ -20,7 +20,7 @@ use windows::Win32::{
         Direct3D11::ID3D11Device,
         DirectManipulation::{DIRECTMANIPULATION_INERTIA, DIRECTMANIPULATION_RUNNING},
         Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
-        Gdi::ValidateRect,
+        Gdi::{GetUpdateRect, ValidateRect},
     },
     UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible},
 };
@@ -91,12 +91,16 @@ impl FrameWake {
 
 const PENDING: u8 = 1 << 0;
 const DEFERRED: u8 = 1 << 1;
+const VSYNC_INVALIDATED: u8 = 1 << 2;
+const PRESENT_REQUIRED: u8 = 1 << 3;
 
 pub(crate) struct FrameRequest {
-    /// Bitmask of [`PENDING`] (a request has woken the VSync worker) and
+    /// Bitmask of [`PENDING`] (a request has woken the VSync worker),
     /// [`DEFERRED`] (a pending request was discarded while the window was not
     /// presentable and should be delivered once the window becomes presentable
-    /// again).
+    /// again), [`VSYNC_INVALIDATED`] (the VSync worker invalidated the window),
+    /// and [`PRESENT_REQUIRED`] (an OS erase/expose requires re-presenting the
+    /// client area even when the GPUI scene is clean).
     state: AtomicU8,
     hwnd: Option<SafeHwnd>,
     wake: Arc<FrameWake>,
@@ -184,7 +188,36 @@ impl FrameRequest {
     }
 
     pub(crate) fn take(&self) -> bool {
-        self.state.swap(0, Ordering::AcqRel) != 0
+        let mut state = self.state.load(Ordering::Acquire);
+        loop {
+            if state & (PENDING | DEFERRED) == 0 {
+                return false;
+            }
+            let next = (state & !(PENDING | DEFERRED)) | VSYNC_INVALIDATED;
+            match self
+                .state
+                .compare_exchange_weak(state, next, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return true,
+                Err(actual) => state = actual,
+            }
+        }
+    }
+
+    pub(crate) fn mark_present_required(&self) {
+        self.state.fetch_or(PRESENT_REQUIRED, Ordering::AcqRel);
+    }
+
+    pub(crate) fn consume_paint(&self, has_update: bool) -> bool {
+        let clear = if has_update {
+            VSYNC_INVALIDATED | PRESENT_REQUIRED
+        } else {
+            PRESENT_REQUIRED
+        };
+        let prev = self.state.fetch_and(!clear, Ordering::AcqRel);
+        let was_vsync = prev & VSYNC_INVALIDATED != 0;
+        let was_present_required = prev & PRESENT_REQUIRED != 0;
+        was_present_required || (has_update && !was_vsync)
     }
 
     fn is_presentable(&self) -> bool {
@@ -396,9 +429,26 @@ pub(crate) fn on_visibility_change(
     })
 }
 
+pub(crate) fn handle_erase_bkgnd(window: &WindowsWindowInner) -> Option<isize> {
+    // Suppress GDI's black hbrBackground fill on GPU-rendered windows and ensure
+    // the upcoming paint re-presents the exposed client area (needed on Win7 /
+    // non-DirectComposition BitBlt swap chains when another window moves over it).
+    window.state.fast_frame_request.mark_present_required();
+    Some(1)
+}
+
+pub(crate) fn begin_paint(window: &WindowsWindowInner, handle: HWND) -> bool {
+    let has_update = unsafe { GetUpdateRect(handle, None, true) }.as_bool();
+    let require_presentation = window.state.fast_frame_request.consume_paint(has_update);
+    validate_current_paint(handle);
+    require_presentation
+}
+
 pub(crate) fn defer_draw(window: &WindowsWindowInner, handle: HWND) {
     // Validate nested paints now and retry at VSync instead of spinning a modal message loop.
-    validate_current_paint(handle);
+    if begin_paint(window, handle) {
+        window.state.fast_frame_request.mark_present_required();
+    }
     window.state.fast_frame_request.request();
 }
 
@@ -666,6 +716,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn os_paint_and_erase_require_presentation_while_vsync_does_not() {
+        let wake = Arc::new(FrameWake::default());
+        let request = FrameRequest::new(wake);
+
+        // VSync invalidation does not force presentation on a clean scene.
+        request.request();
+        assert!(request.take());
+        assert!(!request.consume_paint(true));
+
+        // A timer tick without an update rect does not force presentation and
+        // preserves an in-flight VSync invalidation bit.
+        request.request();
+        assert!(request.take());
+        assert!(!request.consume_paint(false));
+        assert!(!request.consume_paint(true));
+
+        // An OS-initiated WM_PAINT (update rect without VSync invalidation) forces presentation.
+        assert!(request.consume_paint(true));
+        assert!(!request.consume_paint(false));
+
+        // WM_ERASEBKGND forces presentation even if coalesced with a VSync invalidation.
+        request.request();
+        assert!(request.take());
+        request.mark_present_required();
+        assert!(request.consume_paint(true));
+
+        // Subsequent trailing VSync invalidation returns to normal idle behavior.
+        request.request();
+        assert!(request.take());
+        assert!(!request.consume_paint(true));
+    }
+
     #[cfg(feature = "d3d11")]
     mod windows_e2e {
         use std::{
@@ -684,18 +767,19 @@ mod tests {
         };
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use windows::Win32::{
-            Foundation::HWND,
-            Graphics::Dwm::{
-                DWMWA_CLOAK, DWMWA_CLOAKED, DwmGetWindowAttribute, DwmSetWindowAttribute,
+            Foundation::{HWND, LPARAM, WPARAM},
+            Graphics::{
+                Dwm::{DWMWA_CLOAK, DWMWA_CLOAKED, DwmGetWindowAttribute, DwmSetWindowAttribute},
+                Gdi::{InvalidateRect, UpdateWindow},
             },
             UI::WindowsAndMessaging::{
                 IsIconic, IsWindow, IsWindowVisible, PostQuitMessage, SW_HIDE, SW_SHOWMINNOACTIVE,
-                SW_SHOWNA, SW_SHOWNOACTIVATE, ShowWindow,
+                SW_SHOWNA, SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, WM_ERASEBKGND,
             },
         };
 
         use super::super::{FrameRequest, FrameWake, HAS_DEFERRED, discard_request};
-        use crate::WindowsPlatform;
+        use crate::{WindowsPlatform, fast::native_tests};
 
         struct CounterView {
             value: usize,
@@ -1194,6 +1278,67 @@ mod tests {
                         return Err("cloaked probe.take() must clear DEFERRED".to_string());
                     }
                     set_cloaked(hwnd, false)?;
+                    Ok(())
+                })
+            });
+        }
+
+        #[test]
+        fn wm_erasebkgnd_is_suppressed_and_os_paint_re_presents_clean_window() {
+            run_window_test(|hwnd, _view, renders, cx| {
+                Box::pin(async move {
+                    let erased = unsafe {
+                        SendMessageW(hwnd, WM_ERASEBKGND, Some(WPARAM(0)), Some(LPARAM(0)))
+                    };
+                    if erased.0 != 1 {
+                        return Err(format!(
+                            "WM_ERASEBKGND must return 1 to suppress black GDI background fill, got {}",
+                            erased.0
+                        ));
+                    }
+
+                    // Drain the mark set by the standalone WM_ERASEBKGND probe above.
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                        let _ = UpdateWindow(hwnd);
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+
+                    native_tests::count_presents(hwnd);
+                    let renders_before = renders.get();
+                    let presents_before = native_tests::present_count();
+
+                    // Simulate an OS expose (e.g. another window dragged off this window on Win7).
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, true);
+                        let _ = UpdateWindow(hwnd);
+                    }
+
+                    let presents_after = native_tests::present_count();
+                    let renders_after = renders.get();
+                    if presents_after <= presents_before {
+                        return Err(format!(
+                            "OS WM_PAINT on a clean window must re-present (before={presents_before}, after={presents_after})"
+                        ));
+                    }
+                    if renders_after != renders_before {
+                        return Err(format!(
+                            "OS WM_PAINT on a clean window should re-present without re-rendering views (before={renders_before}, after={renders_after})"
+                        ));
+                    }
+
+                    // Confirm the trailing VSync wakeup does not loop presents while idle.
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
+                    let presents_settled = native_tests::present_count();
+                    if presents_settled != presents_after {
+                        return Err(format!(
+                            "clean window kept presenting while idle (after={presents_after}, settled={presents_settled})"
+                        ));
+                    }
                     Ok(())
                 })
             });
