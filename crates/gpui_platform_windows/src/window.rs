@@ -69,6 +69,7 @@ pub(crate) struct WindowsWindowState {
     pub(crate) mouse_tracking: Cell<bool>,
     pub(crate) last_visibility: Cell<Option<WindowVisibility>>,
     pub(crate) fast_teardown: crate::fast::teardown::Teardown,
+    pub(crate) fast_resize_background: crate::fast::resize_background::ResizeBackground,
     pub(crate) direct_manipulation: crate::fast::windows_compat::OptionalDirectManipulation,
 
     pub(crate) renderer: RefCell<GraphicsRenderer>,
@@ -200,6 +201,7 @@ impl WindowsWindowState {
             mouse_tracking: Cell::new(false),
             last_visibility: Cell::new(None),
             fast_teardown: crate::fast::teardown::Teardown::default(),
+            fast_resize_background: Default::default(),
             renderer: RefCell::new(renderer),
             force_render_pending: Cell::new(false),
             click_state,
@@ -687,6 +689,7 @@ impl Drop for WindowsWindow {
         self.inner.state.callbacks.active_status_change.take();
         self.inner.state.callbacks.visibility_change.take();
         self.inner.state.callbacks.request_frame.take();
+        crate::fast::teardown::clear_bounds_callbacks(&self.inner.state.callbacks);
         self.inner.dialog_owner.close();
         unsafe { ShowWindowAsync(self.inner.hwnd, SW_HIDE).ok().log_err() };
         // clone this `Rc` to prevent early release of the pointer

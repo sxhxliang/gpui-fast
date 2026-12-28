@@ -2,8 +2,10 @@
 //! One file per scenario.
 
 pub(crate) mod drop_guard;
+pub(crate) mod idle_frame_power;
 #[cfg(feature = "profiler")]
 pub(crate) mod nested_task_timing;
 pub(crate) mod reentrant_window;
 pub(crate) mod system_power;
+pub(crate) mod test_draw;
 pub(crate) mod touch_fling;

@@ -66,6 +66,7 @@ impl DrawCoordinator {
             None
         } else {
             self.drawing.set(true);
+            crate::fast::frame_schedule::begin_draw(self);
             Some(DrawWindowGuard { coordinator: self })
         }
     }
@@ -78,6 +79,7 @@ struct DrawWindowGuard<'a> {
 impl Drop for DrawWindowGuard<'_> {
     fn drop(&mut self) {
         self.coordinator.drawing.set(false);
+        crate::fast::frame_schedule::end_draw(self.coordinator);
     }
 }
 
@@ -109,7 +111,7 @@ impl WindowsWindowInner {
             WM_NCPAINT | WM_NCACTIVATE => {
                 crate::fast::window_frame::paint_message(handle, msg, wparam, self.hide_title_bar)
             }
-            WM_ERASEBKGND => crate::fast::frame_schedule::handle_erase_bkgnd(self),
+            WM_ERASEBKGND => crate::fast::frame_schedule::handle_erase_bkgnd(self, wparam),
             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change_msg(handle),
             WM_NCHITTEST => self.handle_hit_test_msg(handle, lparam),

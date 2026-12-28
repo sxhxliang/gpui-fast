@@ -560,7 +560,7 @@ impl WgpuRenderer {
         // Adapter selection configures the surface with this same configuration when it
         // creates the context, so only configure it here when that did not happen.
         if !surface_configured {
-            surface.configure(&context.device, &surface_config);
+            crate::fast::surface_config::configure(&surface, &context.device, &surface_config)?;
         }
 
         let surface_format = SurfaceFormats::of(&surface_config).view;
@@ -1456,7 +1456,7 @@ impl WgpuRendererCore {
         clear_color: wgpu::Color,
         mut queries: Option<&mut (dyn FrameQueries + 'static)>,
     ) -> Result<()> {
-        if crate::fast::frame::record_frame(self, scene, frame_view, size, clear_color)?.is_some() {
+        if crate::fast::frame::record_frame(self, scene, frame_view, size, clear_color)? {
             return Ok(());
         }
         let mut instance_offset = 0;
@@ -2238,10 +2238,7 @@ impl WgpuRenderer {
         if alpha_mode_changed {
             core.rebuild_pipelines(SurfaceFormats::of(&self.surface_config).view, alpha_mode);
         }
-        surface.configure(&core.resources.device, &self.surface_config);
-        self.state = RendererState::Ready { surface, core };
-
-        Ok(())
+        crate::fast::surface_config::configure_moved(self, surface, core)
     }
 
     pub fn destroy(&mut self) {

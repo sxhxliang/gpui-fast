@@ -4,8 +4,9 @@
 //! binding keeps ordinary frames on the same pipelines without mask passes.
 
 use gpui::{AtlasTextureId, LayerFrame, Scene};
-/// Three RGBA32Float texels per padding edge: bounds, horizontal radii and
-/// vertical radii. Texture transport also works on WebGL without storage buffers.
+/// Three texels per padding edge: bounds, horizontal radii and vertical radii,
+/// each four `f32` stored as their bits in a [`DATA_FORMAT`] texel. Texture
+/// transport also works on WebGL without storage buffers.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Clip {
@@ -53,6 +54,20 @@ pub(crate) fn headless_instance() -> wgpu::Instance {
     }
 }
 
+/// The format of the clip data texture: the bits of four `f32` a texel, which
+/// the shaders turn back with `bitcast`, not `Rgba32Float`.
+///
+/// The shaders read it with `textureLoad` and no sampler, so on GL the
+/// texture's own filters decide whether it is complete. wgpu-hal's GL backend
+/// resets them to nearest only for a format it reports as not filterable, and
+/// it reports `Rgba32Float` as filterable whenever the driver has
+/// `GL_EXT_color_buffer_float`, with or without `GL_OES_texture_float_linear`.
+/// Without that extension a 32-bit float texture with GL's default linear
+/// filters is incomplete and reads as (0, 0, 0, 1) (seen on Mali-G72, GLES):
+/// every clip has no width, its coverage is 0, and nothing inside a rounded
+/// clip is drawn. An integer texture gets nearest filters on every driver.
+const DATA_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
+
 pub(crate) struct Bindings {
     pub(crate) layout: wgpu::BindGroupLayout,
     pub(crate) unmasked: wgpu::BindGroup,
@@ -67,7 +82,7 @@ impl Bindings {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        sample_type: wgpu::TextureSampleType::Uint,
                         view_dimension: wgpu::TextureViewDimension::D2,
                         multisampled: false,
                     },
@@ -85,7 +100,7 @@ impl Bindings {
                 },
             ],
         });
-        let dummy = texture(device, wgpu::TextureFormat::Rgba8Unorm, 1, 1);
+        let dummy = texture(device, DATA_FORMAT, 1, 1);
         let flags = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("rounded_clip_flags"),
             size: 16,
@@ -233,12 +248,7 @@ impl Mask {
                 );
                 let width = texels.next_power_of_two().min(max_side);
                 let height = texels.div_ceil(width).next_power_of_two().min(max_side);
-                texture(
-                    device,
-                    wgpu::TextureFormat::Rgba32Float,
-                    width as u32,
-                    height as u32,
-                )
+                texture(device, DATA_FORMAT, width as u32, height as u32)
             });
             let flags = held_flags.cloned().unwrap_or_else(|| {
                 assert!(
@@ -471,12 +481,22 @@ pub(crate) fn shader(source: &str) -> String {
     }
     source.push_str(
         r#"
-@group(3) @binding(0) var fast_clip_texture: texture_2d<f32>;
+// The data texture holds the bits of the clips' floats (`DATA_FORMAT`).
+@group(3) @binding(0) var fast_clip_texture: texture_2d<u32>;
 @group(3) @binding(1) var<uniform> fast_clip_flags: vec4<u32>;
 
 fn fast_clip_texel(index: u32) -> vec4<f32> {
     let width = textureDimensions(fast_clip_texture).x;
-    return textureLoad(fast_clip_texture, vec2<i32>(i32(index % width), i32(index / width)), 0);
+    return bitcast<vec4<f32>>(textureLoad(fast_clip_texture, vec2<i32>(i32(index % width), i32(index / width)), 0));
+}
+fn fast_clip_corner(inward: vec2<f32>, radius: vec2<f32>, distance: f32) -> f32 {
+    if (radius.x > 0.0 && radius.y > 0.0 && inward.x < radius.x && inward.y < radius.y) {
+        let q = (inward - radius) / radius;
+        let length_q = length(q);
+        let gradient = length(q / radius) / max(length_q, 0.000001);
+        return max(distance, (length_q - 1.0) / max(gradient, 0.000001));
+    }
+    return distance;
 }
 fn fast_clip_shape(position: vec2<f32>, index: u32) -> f32 {
     let bounds = fast_clip_texel(index * 3u);
@@ -486,19 +506,10 @@ fn fast_clip_shape(position: vec2<f32>, index: u32) -> f32 {
     if (extent.x <= 0.0 || extent.y <= 0.0) { return 0.0; }
     let local = position - bounds.xy;
     var distance = max(max(-local.x, -local.y), max(local.x - extent.x, local.y - extent.y));
-    for (var corner = 0u; corner < 4u; corner++) {
-        let radius = vec2<f32>(horizontal[corner], vertical[corner]);
-        if (radius.x <= 0.0 || radius.y <= 0.0) { continue; }
-        let right = corner == 1u || corner == 2u;
-        let bottom = corner >= 2u;
-        let inward = vec2<f32>(select(local.x, extent.x - local.x, right), select(local.y, extent.y - local.y, bottom));
-        if (inward.x < radius.x && inward.y < radius.y) {
-            let q = (inward - radius) / radius;
-            let length_q = length(q);
-            let gradient = length(q / radius) / max(length_q, 0.000001);
-            distance = max(distance, (length_q - 1.0) / max(gradient, 0.000001));
-        }
-    }
+    distance = fast_clip_corner(vec2<f32>(local.x, local.y), vec2<f32>(horizontal.x, vertical.x), distance);
+    distance = fast_clip_corner(vec2<f32>(extent.x - local.x, local.y), vec2<f32>(horizontal.y, vertical.y), distance);
+    distance = fast_clip_corner(vec2<f32>(extent.x - local.x, extent.y - local.y), vec2<f32>(horizontal.z, vertical.z), distance);
+    distance = fast_clip_corner(vec2<f32>(local.x, extent.y - local.y), vec2<f32>(horizontal.w, vertical.w), distance);
     return clamp(0.5 - distance, 0.0, 1.0);
 }
 fn fast_clip_coverage(position: vec2<f32>) -> f32 {
@@ -598,6 +609,48 @@ mod tests {
         }
     }
 
+    /// The clip data is an integer texture in the layout, the texture and the
+    /// shader: its sample type must not follow the device's features as
+    /// `Rgba32Float`'s does (see `DATA_FORMAT`).
+    #[test]
+    fn clip_data_is_an_integer_texture_whatever_the_device_features() {
+        for features in [wgpu::Features::empty(), wgpu::Features::all()] {
+            assert_eq!(
+                super::DATA_FORMAT.sample_type(None, Some(features)),
+                Some(wgpu::TextureSampleType::Uint)
+            );
+        }
+        // What the bug was: the float format's sample type follows a feature.
+        assert_ne!(
+            wgpu::TextureFormat::Rgba32Float.sample_type(None, Some(wgpu::Features::empty())),
+            wgpu::TextureFormat::Rgba32Float
+                .sample_type(None, Some(wgpu::Features::FLOAT32_FILTERABLE))
+        );
+        assert_eq!(super::DATA_FORMAT.block_copy_size(None), Some(16));
+        for transport in [
+            include_str!("../shaders_storage.wgsl"),
+            include_str!("../shaders_webgl.wgsl"),
+        ] {
+            let source = format!("{}\n{transport}", include_str!("../shaders.wgsl"));
+            let extended = shader(&source);
+            assert_eq!(
+                extended
+                    .matches("var fast_clip_texture: texture_2d<u32>;")
+                    .count(),
+                1
+            );
+            let loads = extended.matches("textureLoad(fast_clip_texture").count();
+            assert!(loads > 0);
+            assert_eq!(
+                loads,
+                extended
+                    .matches("bitcast<vec4<f32>>(textureLoad(fast_clip_texture")
+                    .count()
+            );
+            validate(&extended, naga::valid::Capabilities::empty());
+        }
+    }
+
     #[test]
     fn rounded_clip_dual_source_shader_validates() {
         let source = format!(
@@ -609,6 +662,43 @@ mod tests {
         validate(
             &shader(&source),
             naga::valid::Capabilities::DUAL_SOURCE_BLENDING,
+        );
+    }
+
+    #[test]
+    fn webgl_rounded_clip_shader_has_no_dynamic_vector_indexing() {
+        let source = format!(
+            "{}\n{}",
+            include_str!("../shaders.wgsl"),
+            include_str!("../shaders_webgl.wgsl")
+        );
+        let extended = shader(&source);
+        let module = naga::front::wgsl::parse_str(&extended).expect("webgl shader parses");
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("webgl shader validates");
+
+        let mut dynamic_vector_accesses = Vec::new();
+        for (handle, function) in module.functions.iter() {
+            let fn_info = &info[handle];
+            for (_, expr) in function.expressions.iter() {
+                if let naga::Expression::Access { base, .. } = expr {
+                    let is_vector = matches!(
+                        fn_info[*base].ty.inner_with(&module.types),
+                        naga::TypeInner::Vector { .. }
+                    );
+                    if is_vector {
+                        dynamic_vector_accesses.push(function.name.clone().unwrap_or_default());
+                    }
+                }
+            }
+        }
+        assert!(
+            dynamic_vector_accesses.is_empty(),
+            "dynamic vector indexing in functions: {dynamic_vector_accesses:?}"
         );
     }
 }

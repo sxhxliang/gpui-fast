@@ -39,7 +39,7 @@ use crate::*;
 use gpui::*;
 use windows::Win32::Graphics::Gdi::{RDW_INVALIDATE, RedrawWindow};
 
-struct TrackedWindow {
+pub(crate) struct TrackedWindow {
     handle: SafeHwnd,
     frame_signal: Arc<PlatformFrameSignal>,
     fast_frame_request: Arc<crate::fast::frame_schedule::FrameRequest>,
@@ -49,7 +49,7 @@ struct TrackedWindow {
 }
 
 impl TrackedWindow {
-    fn as_raw(&self) -> HWND {
+    pub(crate) fn as_raw(&self) -> HWND {
         self.handle.as_raw()
     }
 }
@@ -80,7 +80,7 @@ pub struct WindowsPlatform {
 
 pub(crate) struct WindowsPlatformInner {
     state: WindowsPlatformState,
-    raw_window_handles: std::sync::Weak<RwLock<SmallVec<[TrackedWindow; 4]>>>,
+    pub(crate) raw_window_handles: std::sync::Weak<RwLock<SmallVec<[TrackedWindow; 4]>>>,
     // The below members will never change throughout the entire lifecycle of the app.
     pub(crate) validation_number: usize,
     main_receiver: PriorityQueueReceiver<RunnableVariant>,
@@ -449,6 +449,8 @@ impl WindowsPlatform {
             #[cfg(test)]
             crate::fast::native_tests::recovery_finished();
         });
+        #[cfg(feature = "d3d11")]
+        crate::fast::frame_schedule::watch_idle(&graphics, &self.foreground_executor);
         *self.inner.state.graphics.borrow_mut() = Some(graphics);
         self.begin_vsync_thread(device_monitor, fast_device);
         Ok(())
@@ -487,7 +489,8 @@ impl WindowsPlatform {
                     &crate::fast::frame_schedule::WatchedDevice::device(&fast_device),
                 );
                 while crate::fast::frame_schedule::Worker::wait(&fast_worker, &stop) {
-                    let signal_source = crate::fast::frame_schedule::next(&vsync_provider);
+                    let signal_source =
+                        crate::fast::frame_schedule::next(&fast_worker, &vsync_provider);
                     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
                     if stop.load(Ordering::Acquire) {
                         break;
@@ -513,6 +516,7 @@ impl WindowsPlatform {
                                     LPARAM(0),
                                 )
                             }
+                            .or_else(crate::fast::teardown::ignore_closed_window)
                             .log_err();
                         }
                         if !presentable {
@@ -536,6 +540,7 @@ impl WindowsPlatform {
                         unsafe {
                             RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE)
                                 .ok()
+                                .or_else(crate::fast::teardown::ignore_closed_window)
                                 .log_err();
                             #[cfg(test)]
                             crate::fast::native_tests::paint_invalidated(hwnd.as_raw());
@@ -1477,7 +1482,9 @@ impl WindowsPlatformInner {
         {
             return Some(0);
         }
+        crate::fast::frame_schedule::watch_idle(graphics, &self.foreground_executor);
         self.state.graphics.replace(Some(graphics.clone()));
+        crate::fast::device_recovery::release_lost_device(self, graphics);
         self.broadcast_recovery_message(WM_GPUI_GPU_DEVICE_LOST, lparam);
         Some(0)
     }
