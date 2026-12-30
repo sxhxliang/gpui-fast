@@ -4787,3 +4787,59 @@ mod integration {
         assert_eq!(glyphs_drawn(-20.), 1, "a glyph reaching into the window");
     }
 }
+
+#[cfg(feature = "native-glass")]
+#[test]
+fn layer_text_after_glass_is_drawn_in_the_foreground() {
+    let mut scene = Scene::default();
+    let bounds = sp(2., 3., 8., 12.);
+    scene.insert_layer_text(glyph(bounds), bounds, bounds);
+    scene.begin_native_glass(crate::NativeGlass {
+        bounds: Bounds::new(Point::default(), size(px(200.), px(50.))),
+        radius: px(0.),
+        opacity: 1.,
+        dark: false,
+    });
+    for rect in [bounds, sp(10., 80., 8., 12.)] {
+        scene.insert_layer_text(glyph(rect), rect, rect);
+    }
+    scene.finish();
+    assert_eq!(scene.monochrome_sprites.len(), 1);
+    let foreground = scene.native_foreground.as_ref().unwrap();
+    assert_eq!(foreground.monochrome_sprites.len(), 2);
+}
+
+#[cfg(feature = "native-glass")]
+#[test]
+fn glass_foreground_omits_popup_while_native_host_presents_it() {
+    use crate::fast::beyond_window::bands::{restore_tails, split_tails};
+    let mut scene = Scene::default();
+    let rect = sp(2., 3., 8., 12.);
+    scene.begin_native_glass(crate::NativeGlass {
+        bounds: Bounds::new(Point::default(), size(px(200.), px(50.))),
+        radius: px(0.),
+        opacity: 1.,
+        dark: false,
+    });
+    for band in [0, 1, 0] {
+        let index = scene.len();
+        scene.fast_popups.operations.switch_to(index, band);
+        scene.push_layer(rect);
+        scene.insert_layer_text(glyph(rect), rect, rect);
+        scene.pop_layer();
+    }
+    scene.finish();
+    let count = |scene: &Scene| {
+        scene
+            .native_foreground
+            .as_ref()
+            .unwrap()
+            .monochrome_sprites
+            .len()
+    };
+    assert_eq!(count(&scene), 3);
+    let tails = split_tails(&mut scene);
+    assert_eq!(count(&scene), 2);
+    restore_tails(&mut scene, tails);
+    assert_eq!(count(&scene), 3);
+}

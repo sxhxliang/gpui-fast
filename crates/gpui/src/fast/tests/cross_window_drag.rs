@@ -69,6 +69,17 @@ fn cross_window_drag(cx: &mut TestAppContext) {
         );
     });
 
+    // A native drag can leave the last entered surface and end on the
+    // desktop without another motion over an application window.
+    start(&mut input);
+    input.simulate_mouse_move(point(px(-1.), px(-1.)), left, Default::default());
+    input.simulate_mouse_up(point(px(-1.), px(-1.)), left, Default::default());
+    cx.update(|cx| {
+        assert_eq!(source.read(cx).unwrap().drops, [42]);
+        assert_eq!(target.read(cx).unwrap().drops, [42]);
+        assert!(!cx.has_active_drag() && cx.fast_drag.is_none());
+    });
+
     start(&mut input);
     source
         .update(cx, |_, window, cx| assert!(cx.stop_active_drag(window)))

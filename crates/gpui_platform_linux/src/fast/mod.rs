@@ -32,3 +32,8 @@ pub(crate) mod x11_popup_position;
 pub(crate) mod x11_scale;
 #[cfg(feature = "x11")]
 pub(crate) mod xim;
+
+#[cfg(feature = "wayland")]
+pub(crate) use crate::linux::wayland::wayland_drag;
+#[cfg(feature = "x11")]
+pub(crate) mod x11_drag;

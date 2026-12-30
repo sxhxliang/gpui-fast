@@ -139,6 +139,11 @@ pub(crate) struct ScenePopups {
 }
 
 impl ScenePopups {
+    pub(crate) fn band_at(&self, index: usize) -> u32 {
+        self.forced
+            .unwrap_or_else(|| self.operations.band_at(index))
+    }
+
     pub(crate) fn clear(&mut self) {
         self.operations.clear();
         self.listeners.clear();
@@ -166,11 +171,7 @@ pub(crate) fn order(scene: &mut Scene, bounds: Bounds<ScaledPixels>, index: usiz
         order < 1 << BAND_SHIFT,
         "a draw order reaches the popup bands"
     );
-    let popups = &scene.fast_popups;
-    let band = match popups.forced {
-        Some(band) => band,
-        None => popups.operations.band_at(index),
-    };
+    let band = scene.fast_popups.band_at(index);
     order + (band << BAND_SHIFT)
 }
 
@@ -295,6 +296,8 @@ pub(crate) fn leave_gap(window: &mut Window, gap: GapBand) {
 /// The primitives of every popup band, cut off a finished scene's arrays.
 #[derive(Default)]
 pub(crate) struct Tails {
+    #[cfg(feature = "native-glass")]
+    foreground: Option<Box<Tails>>,
     shadows: Vec<Shadow>,
     quads: Vec<Quad>,
     paths: Vec<PaintedPath>,
@@ -313,6 +316,11 @@ pub(crate) fn split_tails(scene: &mut Scene) -> Tails {
         items.split_off(at)
     }
     Tails {
+        #[cfg(feature = "native-glass")]
+        foreground: scene
+            .native_foreground
+            .as_deref_mut()
+            .map(|scene| Box::new(split_tails(scene))),
         shadows: split(&mut scene.shadows, |shadow| shadow.order),
         quads: split(&mut scene.quads, |quad| quad.order),
         paths: split(&mut scene.paths, |path| path.order),
@@ -326,6 +334,12 @@ pub(crate) fn split_tails(scene: &mut Scene) -> Tails {
 
 /// Puts back what [`split_tails`] cut off.
 pub(crate) fn restore_tails(scene: &mut Scene, mut tails: Tails) {
+    #[cfg(feature = "native-glass")]
+    if let (Some(foreground), Some(saved)) =
+        (scene.native_foreground.as_deref_mut(), tails.foreground)
+    {
+        restore_tails(foreground, *saved);
+    }
     scene.shadows.append(&mut tails.shadows);
     scene.quads.append(&mut tails.quads);
     scene.paths.append(&mut tails.paths);

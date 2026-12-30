@@ -65,7 +65,7 @@ pub(crate) fn listen<T: 'static>(
         })));
 }
 
-fn target(source: &Window, cx: &App) -> Option<(WindowId, Point<Pixels>)> {
+fn target(source: &Window, cx: &App, moving: bool) -> Option<(WindowId, Point<Pixels>)> {
     let position = source.mouse_position();
     if Bounds::new(Point::default(), source.viewport_size()).contains(&position)
         || cx.windows.len() < 2
@@ -76,20 +76,29 @@ fn target(source: &Window, cx: &App) -> Option<(WindowId, Point<Pixels>)> {
     if !cx.is_test() {
         use windows::Win32::{
             Foundation::POINT,
-            UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint},
+            UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint},
         };
         let mut cursor = POINT::default();
         // SAFETY: cursor is writable and the returned HWND is only compared.
         let hwnd = unsafe {
             GetCursorPos(&mut cursor).ok()?;
-            WindowFromPoint(cursor)
+            GetAncestor(WindowFromPoint(cursor), GA_ROOT)
         };
         return cx.windows.iter().find_map(|(id, window)| {
             let window = window.as_ref()?;
             if window.platform_window.get_raw_handle() != hwnd {
                 return None;
             }
-            let local = window.platform_window.mouse_position();
+            // Convert the same sample used for hit testing, even if the cursor moved.
+            unsafe {
+                windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut cursor)
+                    .ok()
+                    .ok()?
+            };
+            let local = Point::new(
+                crate::px(cursor.x as f32 / window.scale_factor()),
+                crate::px(cursor.y as f32 / window.scale_factor()),
+            );
             Bounds::new(Point::default(), window.viewport_size())
                 .contains(&local)
                 .then_some((id, local))
@@ -98,6 +107,14 @@ fn target(source: &Window, cx: &App) -> Option<(WindowId, Point<Pixels>)> {
     let stack = match cx.window_stack() {
         Some(stack) => stack,
         None if cx.is_test() => cx.windows(),
+        // Wayland exposes the entered surface only during a native drag.
+        // An empty file list requests a local session without exporting data.
+        None if moving && cx.compositor_name() == "Wayland" => {
+            source
+                .platform_window
+                .start_external_drag(&crate::ExternalDragPayload::Files(Default::default()));
+            return None;
+        }
         None => return None,
     };
     stack.into_iter().find_map(|handle| {
@@ -164,7 +181,7 @@ pub(crate) fn route(source: &mut Window, event: &dyn Any, cx: &mut App) {
         finish(cx);
         return;
     }
-    let destination = target(source, cx);
+    let destination = target(source, cx, movement.is_some());
     let next = destination.map(|(id, _)| id);
     if previous != next
         && let Some(id) = previous

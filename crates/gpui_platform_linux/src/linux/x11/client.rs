@@ -1960,7 +1960,7 @@ impl X11Client {
             handles.push(window_ref.handle());
         }
 
-        Some(handles)
+        crate::fast::x11_drag::stack(&state, root, handles)
     }
 
     pub(crate) fn window_identifier(

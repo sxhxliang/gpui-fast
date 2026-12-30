@@ -360,7 +360,10 @@ pub(crate) struct Output {
     pub(super) refresh_interval: Option<Duration>,
 }
 
+#[path = "../../fast/wayland_drag.rs"]
+pub(crate) mod wayland_drag;
 pub(crate) struct WaylandClientState {
+    fast_drag: Option<crate::fast::wayland_drag::Session>,
     serial_tracker: SerialTracker,
     globals: Globals,
     pub(super) gpu_context: GpuContext,
@@ -1106,6 +1109,7 @@ impl WaylandConnection {
                 uri_read_generation: 0,
             },
             external_drag: None,
+            fast_drag: None,
             click: ClickState {
                 last_click: Instant::now(),
                 last_mouse_button: None,
@@ -1515,7 +1519,7 @@ impl WaylandConnection {
     }
 
     pub(crate) fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
-        None
+        crate::fast::wayland_drag::stack(&self.0.borrow())
     }
 
     pub(crate) fn compositor_name(&self) -> &'static str {
@@ -2930,6 +2934,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
         _: &QueueHandle<Self>,
     ) {
         let client = this.get_client();
+        if crate::fast::wayland_drag::device(&client, &event) { return; }
         let mut state = client.borrow_mut();
 
         match event {
@@ -3123,6 +3128,7 @@ impl Dispatch<wl_data_source::WlDataSource, DataSourceKind> for WaylandClientSta
         _: &QueueHandle<Self>,
     ) {
         let client = this.get_client();
+        if crate::fast::wayland_drag::source(&client, data_source, &event) { return; }
         let mut state = client.borrow_mut();
 
         match (kind, event) {

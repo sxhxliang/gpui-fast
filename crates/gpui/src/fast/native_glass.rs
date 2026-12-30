@@ -116,8 +116,19 @@ pub(crate) fn clear(scene: &mut Scene) {
     scene.native_foreground = None;
 }
 
+// Popup operations are copied to a separate native window at presentation.
+// Track their band in each foreground's own operation coordinates so the
+// window can omit those primitives even when replaying cached painting.
+fn paint_foreground(scene: &mut Scene) -> Option<&mut Scene> {
+    let foreground = scene.native_foreground.as_deref_mut()?;
+    let band = scene.fast_popups.band_at(scene.paint_operations.len());
+    let index = foreground.len();
+    foreground.fast_popups.operations.switch_to(index, band);
+    Some(foreground)
+}
+
 pub(crate) fn push_layer(scene: &mut Scene, bounds: Bounds<ScaledPixels>) -> bool {
-    let Some(foreground) = scene.native_foreground.as_mut() else {
+    let Some(foreground) = paint_foreground(scene) else {
         return false;
     };
     foreground.push_layer(bounds);
@@ -136,7 +147,7 @@ pub(crate) fn pop_layer(scene: &mut Scene) {
 }
 
 pub(crate) fn insert_primitive(scene: &mut Scene, primitive: &Primitive) -> bool {
-    let Some(foreground) = scene.native_foreground.as_mut() else {
+    let Some(foreground) = paint_foreground(scene) else {
         return false;
     };
     foreground.insert_primitive(primitive.clone());
@@ -151,7 +162,7 @@ pub(crate) fn insert_animated_sprite(
     mut sprite: MonochromeSprite,
     mut animation: SpriteAnimation,
 ) -> bool {
-    let Some(foreground) = scene.native_foreground.as_mut() else {
+    let Some(foreground) = paint_foreground(scene) else {
         return false;
     };
     foreground.insert_animated_sprite(sprite, animation);

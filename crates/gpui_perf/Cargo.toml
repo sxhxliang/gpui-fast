@@ -94,6 +94,7 @@ log.workspace = true
 raw-window-handle.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_fast = { package = "gpui_platform", path = "../gpui_platform", default-features = false, features = ["native-glass"] }
 cocoa.workspace = true
 objc.workspace = true
 
@@ -115,4 +116,8 @@ wry = { version = "0.53.3", package = "lb-wry" }
 
 [[example]]
 name = "browser_tabs"
+required-features = ["fast"]
+
+[[example]]
+name = "safari"
 required-features = ["fast"]

@@ -165,6 +165,12 @@ impl Scene {
             return;
         }
         let primitive = sprite.into();
+        // Direct layer recording bypasses Scene::insert_primitive, including
+        // its switch to the transparent surface above the glass.
+        #[cfg(feature = "native-glass")]
+        if crate::fast::native_glass::insert_primitive(self, &primitive) {
+            return;
+        }
         debug_assert!(
             matches!(
                 primitive,
