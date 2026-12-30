@@ -112,3 +112,7 @@ wgpu.workspace = true
 # The linux_webview example: a WebKitGTK page through Wry.
 gtk = "0.18"
 wry = { version = "0.53.3", package = "lb-wry" }
+
+[[example]]
+name = "browser_tabs"
+required-features = ["fast"]

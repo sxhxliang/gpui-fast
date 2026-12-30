@@ -20,6 +20,7 @@ pub(crate) mod app_borrow;
 pub(crate) mod beyond_window;
 pub(crate) mod bidi_wrap;
 pub(crate) mod composition;
+pub(crate) mod cross_window_drag;
 pub(crate) mod dependencies;
 pub(crate) mod dispatch;
 pub(crate) mod dynamic_textures;

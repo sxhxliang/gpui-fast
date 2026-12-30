@@ -2975,9 +2975,7 @@ impl Interactivity {
 
         for listener in self.mouse_move_listeners.drain(..) {
             let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            crate::fast::cross_window_drag::listen_move(window, hitbox, listener);
         }
 
         for listener in self.mouse_exit_listeners.drain(..) {
@@ -3086,7 +3084,7 @@ impl Interactivity {
 
         if !drop_listeners.is_empty() {
             let hitbox = hitbox.clone();
-            window.on_mouse_event({
+            crate::fast::cross_window_drag::listen(window, {
                 move |_: &MouseUpEvent, phase, window, cx| {
                     if let Some(drag) = &cx.active_drag
                         && phase == DispatchPhase::Bubble
@@ -3189,6 +3187,7 @@ impl Interactivity {
                                 cursor_style: drag_cursor_style,
                                 external_payload_source,
                             });
+                            crate::fast::cross_window_drag::start(window, cx);
                             pending_mouse_down.take();
                             window.refresh();
                             cx.stop_propagation();

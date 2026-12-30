@@ -972,6 +972,7 @@ pub struct App {
 
     pub(crate) actions: Rc<ActionRegistry>,
     pub(crate) active_drag: Option<AnyDrag>,
+    pub(crate) fast_drag: Option<crate::fast::cross_window_drag::Route>,
     platform_owned_drag: Option<PlatformOwnedDrag>,
     pub(crate) background_executor: BackgroundExecutor,
     pub(crate) foreground_executor: ForegroundExecutor,
@@ -1121,6 +1122,7 @@ impl App {
                 actions: Rc::new(ActionRegistry::default()),
                 pending_updates: 0,
                 active_drag: None,
+                fast_drag: None,
                 platform_owned_drag: None,
                 background_executor,
                 foreground_executor,
@@ -3292,6 +3294,7 @@ impl App {
     /// Stops active drag and clears any related effects.
     pub fn stop_active_drag(&mut self, window: &mut Window) -> bool {
         if self.active_drag.is_some() {
+            crate::fast::cross_window_drag::finish(self);
             self.active_drag = None;
             if self.platform_owned_drag.as_ref().is_some_and(|drag| {
                 drag.source_window == window.window_handle().window_id()
@@ -3580,6 +3583,7 @@ impl App {
             }
             fn trail(window_id: WindowId, window: Box<Window>, cx: &mut App) -> Option<()> {
                 if window.removed {
+                    crate::fast::cross_window_drag::closed(cx, window_id);
                     cx.end_platform_drag(window_id);
                     cx.window_handles.remove(&window_id);
                     cx.windows.remove(window_id);

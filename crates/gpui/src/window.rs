@@ -4634,7 +4634,7 @@ impl Window {
             element.prepaint_as_root(Point::default(), root_size.into(), self, cx);
             prompt_element = Some(element);
             self.prompt = Some(prompt);
-        } else if let Some(active_drag) = cx.active_drag.take() {
+        } else if let Some(active_drag) = crate::fast::cross_window_drag::preview(self, cx) {
             let mut element = active_drag.view.clone().into_any_element();
             let offset = self.mouse_position() - active_drag.cursor_offset;
             element.prepaint_as_root(offset, AvailableSpace::min_size(), self, cx);
@@ -7212,6 +7212,7 @@ impl Window {
         }
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
+        crate::fast::cross_window_drag::route(self, event, cx);
 
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {

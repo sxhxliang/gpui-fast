@@ -4,6 +4,7 @@ mod a11y;
 mod animated_image;
 mod beyond_window;
 mod cached_layout;
+mod cross_window_drag;
 mod dependencies;
 mod dispatch;
 mod dynamic_textures;
