@@ -8,7 +8,7 @@ use gpui::Instant;
 use gpui::{
     App, Bounds, Context, DragMoveEvent, Empty, Global, MouseButton, MouseUpEvent, Pixels, Point,
     SharedString, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, deferred,
-    div, point, prelude::*, px, rgb, size,
+    div, point, prelude::*, px, rgb, rgba, size,
 };
 
 const LEFT: f32 = 84.;
@@ -134,9 +134,48 @@ fn label(tab: Tab, width: f32, selected: bool) -> gpui::Div {
         .rounded_t_lg()
         .overflow_hidden()
         .whitespace_nowrap()
-        .bg(rgb(if selected { 0xffffff } else { 0xe3e8f1 }))
+        .bg(rgba(match (cfg!(target_os = "macos"), selected) {
+            (true, true) => 0xffffffdc,
+            (true, false) => 0xffffff50,
+            (false, true) => 0xffffffff,
+            (false, false) => 0xe3e8f1ff,
+        }))
         .child(div().size(px(12.)).rounded_full().bg(rgb(tab.color())))
         .child(tab.title())
+}
+
+#[cfg(target_os = "macos")]
+fn glass_header(tab: Tab, strip: gpui::Div, toolbar: gpui::Div) -> gpui::Div {
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .bg(rgb(tab.color()))
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                |bounds, (), window, _| {
+                    #[cfg(test)]
+                    {
+                        assert_eq!(bounds.origin, Point::default());
+                        assert_eq!(bounds.size.width, window.viewport_size().width);
+                        assert!(bounds.size.height > px(HEIGHT));
+                        assert!(bounds.size.height < window.viewport_size().height);
+                    }
+                    window.paint_native_glass(gpui::NativeGlass {
+                        bounds,
+                        radius: px(0.),
+                        opacity: 1.,
+                        dark: false,
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(strip)
+        .child(toolbar)
 }
 
 impl Render for Browser {
@@ -163,7 +202,7 @@ impl Render for Browser {
             .flex_none()
             .w_full()
             .h(px(HEIGHT))
-            .bg(rgb(0xd3dce9))
+            .when(!cfg!(target_os = "macos"), |bar| bar.bg(rgb(0xd3dce9)))
             .on_drag_move(cx.listener(Self::moved))
             .on_drop(cx.listener(Self::dropped));
         let mut positions = Vec::new();
@@ -177,6 +216,7 @@ impl Render for Browser {
                 positions.push((tab, x));
                 floating = Some(
                     label(tab, width, true)
+                        .bg(rgb(0xffffff))
                         .absolute()
                         .top(px(6.))
                         .left(px(x))
@@ -292,7 +332,11 @@ impl Render for Browser {
             .px_4()
             .py_2()
             .rounded_full()
-            .bg(rgb(0xf0f3f8))
+            .bg(rgba(if cfg!(target_os = "macos") {
+                0xffffff90
+            } else {
+                0xf0f3f8ff
+            }))
             .child("Drag a tab out to detach  ·  Drop onto a tab bar to merge  ·  Esc to cancel");
         let page = div()
             .flex_1()
@@ -304,7 +348,7 @@ impl Render for Browser {
             .when_some(active, |body, tab| {
                 body.bg(rgb(tab.color())).child(tab.title())
             });
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -312,11 +356,16 @@ impl Render for Browser {
             .text_color(rgb(0x213047))
             .text_sm()
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::released))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::released))
-            .child(strip)
-            .child(toolbar)
-            .child(page)
-            .children(preview)
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::released));
+        #[cfg(target_os = "macos")]
+        let root = root.child(glass_header(
+            active.unwrap_or(self.selected),
+            strip,
+            toolbar,
+        ));
+        #[cfg(not(target_os = "macos"))]
+        let root = root.child(strip).child(toolbar);
+        root.child(page).children(preview)
     }
 }
 
